@@ -151,3 +151,20 @@ fn impact_through_the_gate_names_only_readable_metrics() {
         assert_eq!(s.op(&s.rep1, "impact", s.customers, Value::Null).await.unwrap()["used_by"], json!([]));
     });
 }
+
+/// `snapshot` is declared `permission: read` and writes (docs/registry/read-actions.md, class A): it keeps the presser's
+/// own value as theirs and touches nothing that is someone else's; with no Metrics role it is refused.
+#[test]
+fn snapshot_is_the_pressers_own() {
+    run(async {
+        let s = shop("snapshot").await;
+        let outsider = s.ws.user("outsider@snapshot.test", &["Sales Rep"]).await;
+        refused(s.k().run_action(&outsider, "Metric", s.customers, "snapshot", Value::Null).await, "forbidden", "");
+        let kept = s.k().run_action(&s.rep1, "Metric", s.customers, "snapshot", Value::Null).await.unwrap();
+        assert_eq!(dec(&kept["value"]), 2.into(), "her own count");
+        let mine = s.k().list(&s.rep1, "MetricSnapshot", &Default::default()).await.unwrap().rows;
+        assert_eq!((mine.len(), mine[0]["read_by"].as_str()), (1, Some("rep1@snapshot.test")), "kept as hers");
+        assert_eq!(s.k().list(&s.rep2, "MetricSnapshot", &Default::default()).await.unwrap().rows.len(), 0, "and hers alone");
+        assert_eq!(s.k().list(&outsider, "MetricSnapshot", &Default::default()).await.map(|l| l.rows.len()).unwrap_or(0), 0);
+    });
+}
