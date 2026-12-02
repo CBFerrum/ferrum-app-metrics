@@ -67,7 +67,7 @@ impl Drop for Running {
 
 async fn engine_on(file: &Path, port: u16) -> Running {
     let tokens = ferrum_metrics_engine::tokens(file).expect("the engine's tokens");
-    let engine = Arc::new(Engine::new(Config { datasets: vec![], limits: Limits::default() }).unwrap());
+    let engine = Arc::new(Engine::new(Config { datasets: vec![], stores: Default::default(), limits: Limits::default() }).unwrap());
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("the engine's port");
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(ferrum_metrics_engine::serve(listener, engine, tokens, async {
