@@ -130,7 +130,14 @@ async fn shop(slug: &str) -> Shop {
     let steward = ws.user(&person("steward"), &["Data Steward", "Deal Finance"]).await;
     let rep = ws.user(&person("rep"), &["Metric Reader", "Deal Rep"]).await;
     let finance = ws.user(&person("finance"), &["Metric Reader", "Deal Finance"]).await;
-    let usd = uid(&k.insert(&ws.admin, "Currency", obj(json!({"code": "USD", "currency_name": "US Dollar", "precision": 2}))).await.unwrap());
+    // A workspace may come with some currencies: the dollar is taken, else added.
+    let mut tx = k.db.tenant_tx(ws.tenant).await.unwrap();
+    let found = k.find_tx(&ws.admin, &mut tx, "Currency", &[ferrum_kernel::Filter::eq("code", "USD")], None, 1).await.unwrap();
+    tx.commit().await.unwrap();
+    let usd = match found.first() {
+        Some(c) => uid(&c["id"]),
+        None => uid(&k.insert(&ws.admin, "Currency", obj(json!({"code": "USD", "currency_name": "US Dollar", "precision": 2}))).await.unwrap()),
+    };
     for (customer, amount, day) in [("Acme", "100.00", "2026-03-31"), ("Globex", "250.00", "2026-04-02")] {
         let deal = obj(json!({"customer": customer, "region": "North", "amount": amount, "currency": usd.to_string(), "posted_on": day}));
         k.insert(&finance, "Deal", deal).await.unwrap();

@@ -320,16 +320,20 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     resolve(Some(format!("http://127.0.0.1:{slow}")));
     let metric = uid(&revenue["id"]);
     let pool = k.db.pool.clone();
+    let idle = |pool: sqlx::PgPool| async move {
+        sqlx::query_scalar::<_, i64>("select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    // What is held open before any reader asks (not the readers').
+    let before = idle(pool.clone()).await;
     let watch = tokio::spawn(async move {
         let mut top = 0i64;
         // Once the readers turned away have let go (they hold a connection for a moment on the way), while the others wait.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         for _ in 0..20 {
-            let n: i64 = sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            top = top.max(n);
+            top = top.max(idle(pool.clone()).await);
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
         top
@@ -352,7 +356,7 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     assert_eq!(read + turned_away, 12);
     assert!((1..=4).contains(&asked), "the engine was answering {asked} at once: at most the workspace's four");
     assert!(turned_away >= 1 && read >= 1, "{read} read, {turned_away} turned away");
-    assert!((1..=4).contains(&held), "{held} connections held open meanwhile: the gate's, at most four");
+    assert!((before + 1..=before + 4).contains(&held), "{held} connections held open meanwhile, {before} before: the gate's, at most four");
     // Reads that hold no connection (an endpoint's) wait their turn instead: all twelve are answered.
     let mut readers = tokio::task::JoinSet::new();
     for _ in 0..12 {

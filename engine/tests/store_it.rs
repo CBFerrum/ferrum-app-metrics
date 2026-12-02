@@ -79,7 +79,7 @@ async fn hidden_columns_stay_hidden_in_a_store_dataset() {
     let hidden = Allowed { hide: vec!["secret".into()], ..everything() };
     let said = e.query(&ask("select max(secret) from orders", hidden.clone())).await.expect_err("a column the reader does not see");
     assert_eq!(said.status, 400, "{said}");
-    assert_eq!(one(&e, "select count(*) from orders", hidden).await.as_deref(), Some("4"), "the rest reads");
+    assert_eq!(one(&e, "select sum(total) from orders", hidden).await.as_deref(), Some("185.5"), "the rest reads");
 }
 
 #[tokio::test]
