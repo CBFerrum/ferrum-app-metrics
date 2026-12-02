@@ -1,6 +1,7 @@
 //! Wren semantic models (MDL) brought into Metrics as drafts, never as a second authority.
-//! `POST /api/app/metrics/import/wren` with `{"mdl": <a Wren manifest>, "map"?: {model: {entity,
-//! fields: {column: field}}}, "accept"?: [{"measure": "cube.measure", "as"?: "Metric name"}]}`.
+//! A Metric Import is a person's record of `{"mdl": <a Wren manifest>, "map"?: {model: {entity, fields: {column: field}}}}`,
+//! reviewed as it is saved; its action `accept` (`[{"measure": "cube.measure", "as"?: "Metric name"}]`) reviews it again and
+//! brings in what is accepted.
 //!
 //! Each cube measure becomes a proposed metric over the records its model is mapped to (by `map`, or
 //! a record and fields of the same names), compared with the metrics already defined:
@@ -19,7 +20,7 @@
 use crate::metric::{fingerprint, fingerprint_of, kind_of};
 use crate::obj;
 use ferrum_domain::util::{id, s, sys};
-use ferrum_kernel::{Access, Action, Ctx, Error, Kernel, Result};
+use ferrum_kernel::{Access, Action, Ctx, Doc, Error, Kernel, Result, Tx};
 use ferrum_studio::spec::{Agg, Bucket, Measure, Spec, TimeSeries};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +33,8 @@ const MOST_MODELS: usize = 500;
 const LONGEST: usize = 2000;
 /// Most metrics an import is compared with.
 const MOST_DEFINED: u32 = 20_000;
+/// Longest model an import record holds.
+const MOST_MDL: usize = 1_000_000;
 
 /// One cube measure, as a metric of Metrics or the reason it cannot be one.
 #[derive(Debug, Clone, PartialEq)]
@@ -228,28 +231,18 @@ pub(crate) fn proposals(ctx: &Ctx, mdl: &Value, map: &Map<String, Value>) -> Res
     Ok(out)
 }
 
-/// The review of `body`'s model against the metrics defined here, and the accepted measures created as
-/// drafts, all or none.
-pub(crate) async fn import(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<Value> {
-    if ctx.perms.access("Metric", Action::Create) == Access::None {
-        return Err(Error::Forbidden("a Metric Author imports metrics".into()));
-    }
-    let body: Value = serde_json::from_slice(body).map_err(|e| Error::invalid(format!("the body is not JSON: {e}")))?;
-    let fields = body.as_object().ok_or_else(|| Error::invalid("the body is an object: mdl, map, accept"))?;
-    if let Some(other) = fields.keys().find(|k| !["mdl", "map", "accept"].contains(&k.as_str())) {
-        return Err(Error::field(other, "is not something an import takes: mdl, map, accept"));
-    }
-    let map = match fields.get("map") {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Object(m)) => m.clone(),
-        Some(_) => return Err(Error::field("map", "is an object: {model: {entity, fields: {column: field}}}")),
-    };
-    let proposals = proposals(ctx, fields.get("mdl").unwrap_or(&Value::Null), &map)?;
+/// A model reviewed against the metrics defined here: what each measure comes to, and what is defined already.
+pub(crate) struct Reviewed {
+    pub proposals: Vec<Proposal>,
+    /// One row for each proposal, by `status`: `new`, `same`, `duplicate`, `conflict` or `unsupported`.
+    pub rows: Vec<Value>,
+    known: Vec<(String, Option<String>, Option<String>)>,
+}
 
-    // What is defined here already, by name and by meaning.
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let defined = k.find_tx(&sys(ctx), &mut tx, "Metric", &[], Some("metric_name asc"), MOST_DEFINED).await?;
-    tx.commit().await?;
+/// `mdl`, as `map` maps it, compared with the metrics defined here by name and by meaning, as `ctx` may see them.
+pub(crate) async fn review(k: &Kernel, ctx: &Ctx, tx: &mut Tx, mdl: &Value, map: &Map<String, Value>) -> Result<Reviewed> {
+    let proposals = proposals(ctx, mdl, map)?;
+    let defined = k.find_tx(&sys(ctx), tx, "Metric", &[], Some("metric_name asc"), MOST_DEFINED).await?;
     if defined.len() >= MOST_DEFINED as usize {
         return Err(Error::invalid(format!("more than {MOST_DEFINED} metrics are defined here: too many to compare an import with")));
     }
@@ -257,7 +250,7 @@ pub(crate) async fn import(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<Value> 
         .iter()
         .filter_map(|d| Some((s(d, "metric_name")?.to_string(), kind_of(d).ok().map(|kind| fingerprint_of(&kind)), s(d, "status").map(str::to_string))))
         .collect();
-    let mut review = Vec::new();
+    let mut rows = Vec::new();
     for p in &proposals {
         let mut row = json!({"measure": p.measure, "metric_name": p.name, "expression": p.expression, "notes": p.notes});
         match &p.definition {
@@ -291,17 +284,35 @@ pub(crate) async fn import(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<Value> 
                 }
             }
         }
-        review.push(row);
+        rows.push(row);
     }
+    Ok(Reviewed { proposals, rows, known })
+}
 
-    // The accepted: checked all first, then created together.
-    let accept = match fields.get("accept") {
-        None | Some(Value::Null) => vec![],
-        Some(Value::Array(a)) => a.clone(),
-        Some(_) => return Err(Error::field("accept", "is a list of {measure, as}")),
+/// What a review comes to in a line: "5 measures: 1 new, 1 same".
+pub(crate) fn summary(rows: &[Value]) -> String {
+    let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in rows {
+        *by.entry(r["status"].as_str().unwrap_or("unsupported")).or_default() += 1;
+    }
+    let parts: Vec<String> = by.iter().map(|(status, n)| format!("{n} {status}")).collect();
+    format!("{} measure{}: {}", rows.len(), if rows.len() == 1 { "" } else { "s" }, parts.join(", "))
+}
+
+/// The accepted measures of a review created as drafts with `ctx`'s own rights in `tx`, all or none (the caller's
+/// transaction fails whole): what was created, and `reviewed`'s rows marked with what was made of them.
+pub(crate) async fn accept(k: &Kernel, ctx: &Ctx, tx: &mut Tx, reviewed: &mut Reviewed, accept: &Value) -> Result<Vec<Value>> {
+    if ctx.perms.access("Metric", Action::Create) == Access::None {
+        return Err(Error::Forbidden("a Metric Author imports metrics".into()));
+    }
+    let accept = match accept {
+        Value::Null => vec![],
+        Value::Array(a) => a.clone(),
+        _ => return Err(Error::field("accept", "is a list of {measure, as}")),
     };
+    let (proposals, review) = (&reviewed.proposals, &mut reviewed.rows);
     let mut creating: Vec<(usize, String)> = Vec::new();
-    let mut names: BTreeSet<String> = known.iter().map(|(n, ..)| n.to_lowercase()).collect();
+    let mut names: BTreeSet<String> = reviewed.known.iter().map(|(n, ..)| n.to_lowercase()).collect();
     for a in &accept {
         let measure = text(a, "measure").ok_or_else(|| Error::field("accept", "each names a measure: cube.measure"))?;
         if let Some(other) = a.as_object().and_then(|o| o.keys().find(|k| !["measure", "as"].contains(&k.as_str()))) {
@@ -335,19 +346,91 @@ pub(crate) async fn import(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<Value> 
         creating.push((i, name));
     }
     let mut created = Vec::new();
-    if !creating.is_empty() {
-        let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-        for (i, name) in &creating {
-            let p = &proposals[*i];
-            let Ok((spec, series_by)) = &p.definition else { continue };
-            let doc = obj(json!({"metric_name": name, "description": p.description, "definition": spec, "series_by": series_by}));
-            let made = k.insert_tx(ctx, &mut tx, "Metric", doc).await?;
-            review[*i]["created"] = json!(id(&made, "id"));
-            created.push(json!({"measure": p.measure, "metric_name": name, "id": id(&made, "id"), "status": s(&made, "status")}));
-        }
-        tx.commit().await?;
+    for (i, name) in &creating {
+        let p = &proposals[*i];
+        let Ok((spec, series_by)) = &p.definition else { continue };
+        let doc = obj(json!({"metric_name": name, "description": p.description, "definition": spec, "series_by": series_by}));
+        let made = k.insert_tx(ctx, tx, "Metric", doc).await?;
+        review[*i]["created"] = json!(id(&made, "id"));
+        created.push(json!({"measure": p.measure, "metric_name": name, "id": id(&made, "id"), "status": s(&made, "status")}));
     }
-    Ok(json!({"review": review, "created": created}))
+    Ok(created)
+}
+
+/// A model and its mapping, kept as a person's import: reviewed whenever it is saved, against the metrics as they are then,
+/// and brought in by `accept`, which reviews it again.
+pub struct ImportHook;
+
+/// A JSON field, whether kept as JSON or as its text; nothing when empty.
+fn json_in(doc: &Doc, field: &str) -> Result<Value> {
+    match doc.get(field) {
+        None | Some(Value::Null) => Ok(Value::Null),
+        Some(Value::String(t)) if t.trim().is_empty() => Ok(Value::Null),
+        Some(Value::String(t)) => serde_json::from_str(t).map_err(|e| Error::field(field, format!("is not JSON: {e}"))),
+        Some(v) => Ok(v.clone()),
+    }
+}
+
+/// The model and the map of an import record.
+fn inputs(doc: &Doc) -> Result<(Value, Map<String, Value>)> {
+    let mdl = json_in(doc, "mdl")?;
+    if mdl.to_string().len() > MOST_MDL {
+        return Err(Error::field("mdl", format!("is at most {MOST_MDL} characters")));
+    }
+    let map = match json_in(doc, "map")? {
+        Value::Null => Map::new(),
+        Value::Object(m) => m,
+        _ => return Err(Error::field("map", "is an object: {model: {entity, fields: {column: field}}}")),
+    };
+    Ok((mdl, map))
+}
+
+#[async_trait::async_trait]
+impl ferrum_kernel::DocHook for ImportHook {
+    fn name(&self) -> &'static str {
+        "metrics.import"
+    }
+
+    fn fills(&self) -> &'static [&'static str] {
+        &["imported_by", "summary", "review"]
+    }
+
+    async fn before_validate(&self, hc: &mut ferrum_kernel::HookCtx<'_>, doc: &mut ferrum_kernel::Doc) -> Result<()> {
+        if doc.get("created_metrics").is_some_and(|c| c.as_array().is_some_and(|a| !a.is_empty())) {
+            return Err(Error::invalid("an import that brought metrics in is kept as it was: make another"));
+        }
+        if s(doc, "imported_by").is_none() && !hc.ctx.email.is_empty() {
+            doc.insert("imported_by".into(), json!(hc.ctx.email.to_lowercase()));
+        }
+        let (mdl, map) = inputs(doc)?;
+        let reviewed = review(hc.kernel, hc.ctx, hc.tx, &mdl, &map).await?;
+        doc.insert("summary".into(), json!(summary(&reviewed.rows)));
+        doc.insert("review".into(), Value::Array(reviewed.rows));
+        Ok(())
+    }
+
+    async fn action(&self, hc: &mut ferrum_kernel::HookCtx<'_>, name: &str, doc: &ferrum_kernel::Doc, params: &Value) -> Result<Option<Value>> {
+        if name != "accept" {
+            return Ok(None);
+        }
+        let record = id(doc, "id").ok_or_else(|| Error::internal("an import without an id"))?;
+        if doc.get("created_metrics").is_some_and(|c| c.as_array().is_some_and(|a| !a.is_empty())) {
+            return Err(Error::invalid("this import brought its metrics in already"));
+        }
+        let accepted: Value = match params.get("accept") {
+            Some(Value::String(t)) => serde_json::from_str(t).map_err(|e| Error::field("accept", format!("is a list of {{measure, as}}: {e}")))?,
+            Some(v) => v.clone(),
+            None => Value::Null,
+        };
+        // Reviewed again against the metrics as they are now: a name taken since the review is refused here.
+        let (mdl, map) = inputs(doc)?;
+        let mut reviewed = review(hc.kernel, hc.ctx, hc.tx, &mdl, &map).await?;
+        let created = accept(hc.kernel, hc.ctx, hc.tx, &mut reviewed, &accepted).await?;
+        let kept =
+            obj(json!({"review": reviewed.rows, "created_metrics": created, "summary": format!("{}; {} brought in", summary(&reviewed.rows), created.len())}));
+        hc.kernel.set_values_tx(&ferrum_domain::util::elevated(hc.ctx), hc.tx, "MetricImport", record, kept).await?;
+        Ok(Some(json!({"created": created})))
+    }
 }
 
 #[cfg(test)]

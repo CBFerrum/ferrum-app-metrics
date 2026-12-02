@@ -107,8 +107,19 @@ async fn site(k: &Kernel, who: &Ctx, method: &str, path: &str, query: Value, bod
     Ok(serde_json::from_slice(&r.body).unwrap())
 }
 
+/// An import as a person makes it: the model saved, which reviews it, and what they accept brought in by the operation
+/// (`accept`), which reviews it again.
 async fn import(k: &Kernel, who: &Ctx, body: Value) -> Result<Value, Error> {
-    site(k, who, "POST", "/import/wren", Value::Null, body).await
+    let mut fields = body.as_object().cloned().unwrap();
+    let accept = fields.remove("accept");
+    let made = k.insert(who, "MetricImport", fields).await?;
+    let id: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let created = match accept {
+        Some(list) => k.run_action(who, "MetricImport", id, "accept", json!({"accept": list.to_string()})).await?["created"].clone(),
+        None => json!([]),
+    };
+    let kept = k.get(who, "MetricImport", id, false).await?;
+    Ok(json!({"review": kept["review"], "created": created}))
 }
 
 fn refused<V: std::fmt::Debug>(r: Result<V, Error>, says: &str) {
@@ -133,9 +144,11 @@ async fn scenario() {
     sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_metrics::packages().expect("app packages"));
+    packages.extend(ferrum_studio::packages().expect("studio's packages"));
     packages.extend(ferrum_meta::catalog::load_embedded(STORE).expect("the store"));
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
+    hooks.app("studio", &[], ferrum_studio::register);
     hooks.app("metrics", &[], ferrum_app_metrics::register);
     let k: Arc<Kernel> = Kernel::boot(db, Catalog::from_packages(packages).expect("catalog"), hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
@@ -238,8 +251,8 @@ async fn scenario() {
     refused(import(&k, &author, accept(json!([{"measure": "sales.revenue", "as": "revenue"}]))).await, "there is already a metric called revenue");
     refused(import(&k, &author, accept(json!([{"measure": "sales.nothing"}]))).await, "there is no measure sales.nothing");
     refused(import(&k, &author, accept(json!([{"measure": "sales.buyers", "overwrite": true}]))).await, "overwrite is not something an acceptance takes");
-    refused(import(&k, &author, json!({"mdl": manifest(), "replace": true})).await, r#"field: "replace", message: "is not something an import takes"#);
-    refused(import(&k, &reader, json!({"mdl": manifest()})).await, "a Metric Author imports metrics");
+    refused(import(&k, &author, json!({"mdl": manifest(), "replace": true})).await, "unknown field");
+    refused(import(&k, &reader, json!({"mdl": manifest()})).await, "Forbidden");
     refused(import(&k, &author, json!({"mdl": {"cubes": []}})).await, "has no cubes");
 
     let done = import(&k, &author, accept(json!([{"measure": "sales.buyers"}, {"measure": "sales.revenue", "as": "Revenue (Wren)"}]))).await.unwrap();
@@ -271,4 +284,41 @@ async fn scenario() {
     // Two names, two meanings, side by side: paid orders, and every order.
     assert_eq!(read("Revenue").await.unwrap()["value"], "125.5");
     assert_eq!(read("Revenue (Wren)").await.unwrap()["value"], "175.5");
+
+    // ───────────── accepting reviews again, and takes the caller's own rights ─────────────
+    // A name taken between the review and the accepting: the review kept is out of date, the accepting is not.
+    let saved = k.insert(&author, "MetricImport", obj(json!({"mdl": manifest(), "map": map}))).await.unwrap();
+    let import_id: Uuid = saved["id"].as_str().unwrap().parse().unwrap();
+    let saved_review = saved["review"].as_array().unwrap().iter().find(|r| r["measure"] == "sales.revenue").unwrap().clone();
+    assert_eq!(saved_review["status"], "conflict", "a steward's Revenue is already there: {saved_review}");
+    make("Largest sale", json!({"entity": "Order", "measures": [{"fn": "max", "field": "total"}]})).await;
+    let late = k
+        .run_action(&author, "MetricImport", import_id, "accept", json!({"accept": json!([{"measure": "sales.revenue", "as": "Largest sale"}]).to_string()}))
+        .await;
+    refused(late, "there is already a metric called Largest sale");
+    refused(
+        k.run_action(&author, "MetricImport", import_id, "accept", json!({"accept": json!([{"measure": "sales.largest"}]).to_string()})).await,
+        "sales.largest is not imported (same)",
+    );
+    assert!(named("buyers").await.is_some(), "Buyers from the first import stands");
+    // One who may review but not create a metric reviews, and cannot bring anything in.
+    let steward_import = k.insert(&steward, "MetricImport", obj(json!({"mdl": manifest(), "map": map}))).await.expect("a steward reviews");
+    let steward_id: Uuid = steward_import["id"].as_str().unwrap().parse().unwrap();
+    refused(
+        k.run_action(&steward, "MetricImport", steward_id, "accept", json!({"accept": json!([{"measure": "sales.orders"}]).to_string()})).await,
+        "a Metric Author imports metrics",
+    );
+    // Another person's import is not theirs to read, nor to bring in.
+    refused(k.get(&reader, "MetricImport", import_id, false).await, "Forbidden");
+    // Once brought in, the record is kept as it was.
+    let again = k.insert(&author, "MetricImport", obj(json!({"mdl": manifest(), "map": map}))).await.unwrap();
+    let again_id: Uuid = again["id"].as_str().unwrap().parse().unwrap();
+    k.run_action(&author, "MetricImport", again_id, "accept", json!({"accept": json!([{"measure": "sales.orders", "as": "Orders (Wren)"}]).to_string()}))
+        .await
+        .expect_err("a duplicate by meaning");
+    k.run_action(&author, "MetricImport", again_id, "accept", json!({"accept": json!([{"measure": "sales.customers"}]).to_string()}))
+        .await
+        .expect_err("unsupported");
+    let kept = k.run_action(&author, "MetricImport", again_id, "accept", json!({"accept": "[]"})).await.unwrap();
+    assert_eq!(kept["created"], json!([]));
 }
