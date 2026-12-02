@@ -160,7 +160,7 @@
   module: metrics
   title_field: metric
   owner_fields: [subscriber]
-  description: A certified metric, or a Studio number card, followed by a person: as a digest, delivered as often as they ask, or as an alert, told once when its value crosses a limit. Always read with their own rights and kept as a value.
+  description: "A certified metric, or a Studio number card, followed by a person as a digest, delivered as often as they ask, or as an alert, told once when its value crosses a limit. Always read with their own rights and kept as a value."
   fields:
     - {name: metric, type: link, to: Metric, in_list: true, in_filter: true, description: "A certified metric. Name this or a number card, not both"}
     - {name: card, type: link, to: NumberCard, label: Number Card, in_list: true, in_filter: true, description: "A number card you may open. Name this or a metric, not both"}

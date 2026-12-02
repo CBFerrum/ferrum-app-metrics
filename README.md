@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.12.0-0f766e?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.13.0-0f766e?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server%20and%20engine-b7410e?style=flat-square&logo=rust)
@@ -38,9 +38,9 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 
 | | |
 |---|---|
-| **Version** | 0.12.0 (package `metrics` 0.2.0) |
+| **Version** | 0.13.0 (package `metrics` 0.2.1) |
 | **Kind** | Its own interface at `/kpis/` (certified metrics by domain, certified datasets) with Ferrum's records screens for everything else, and a separate engine service for external files |
-| **What it adds** | 7 entities (Metric, Dataset, Business Term, Metric Value, Followed Metric, External Source and a small Term table), 3 roles, 1 module, 6 endpoints, 1 upkeep job (followed digests), 1 notification kind, no reports, no print formats |
+| **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 6 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5` (core, Studio and the calculation crate); the optional engine for external datasets |
 | **Works with** | Objectives (key results measured by a metric), Intelligence (questions about metrics), ERP and any app whose records a metric counts, warehouses and loaders |
 | **Languages** | English, Arabic and Hindi (14 interface words and 95 names in each), right-to-left |
@@ -162,10 +162,11 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 - Nobody follows for someone else, and followers see only their own.
 - A metric deprecated since is said so once, with what replaces it, and is no longer delivered. One back in draft waits until it is certified again. A failed delivery keeps its reason on the follow (`last_error`).
 - Upkeep delivers up to 200 follows a round.
+- A follow is of a metric **or a Studio number card** the person may open, as a digest or as an **alert**: above or below a limit, checked every 15 to 1,440 minutes (60 by default). The figure is the follower's own, read with their rights outside any write transaction, and told once each time it crosses (notification kind **A figure you watch crossed its limit**: in-app and email by default); while it stays across, nothing more is told, and it re-arms when it comes back inside or when the limit or condition is changed. A figure that cannot be read this time leaves the alert as it was and keeps why (`last_error`); a person no longer active, a metric they may no longer read, a deprecated one or a card they may no longer open stops the alert, saying why. One person holds at most 50 active follows, and one of each subject, kind, condition and limit.
 
 ### 📥 Wren import
 
-`POST /api/app/metrics/import/wren` takes a Wren semantic model (MDL) and reviews each cube measure against the metrics defined here: `new`, `same`, `duplicate` (another name already means it), `conflict` (that name means something else, and stays so) or `unsupported`, with the reason. Only one aggregate of one column is brought; a calculated column, a relationship, a view or any other expression is refused rather than approximated. A model maps to a record by `map`, or by name. What a reviewer accepts (a conflict only under another name) is created as drafts, all or none, with the importer's rights, to be certified like any other. Wren's own row and column rules are not brought: each reader's rights here decide, and the review says so.
+A **Metric Import** is a person's record of a Wren semantic model (MDL) and its mapping. Saving it reviews each cube measure against the metrics defined here: `new`, `same`, `duplicate` (another name already means it), `conflict` (that name means something else, and stays so) or `unsupported`, with the reason. Only one aggregate of one column is brought; a calculated column, a relationship, a view or any other expression is refused rather than approximated. A model maps to a record by `map`, or by name. The action **Bring In As Drafts** (`accept`, a JSON list of `{measure, as?}`) reviews it again against the metrics as they are then, and creates what is accepted (a conflict only under another name) as drafts, all or none, with the importer's own rights, to be certified like any other. An import that brought metrics in is kept as it was. Wren's own row and column rules are not brought: each reader's rights here decide, and the review says so.
 
 ### 🖥️ The certified metrics page
 
@@ -244,7 +245,8 @@ The server needs the engine's address, the setting `metrics.engine_url` (`ferrum
 | **Dataset** | A table defined once | name, domain, definition, columns, lineage, status, certified by and at, replaced by |
 | **Business Term** (Glossary) | A word the business uses | term, definition, owner |
 | **Metric Value** | A value as one person read it | metric, value, read by, read at, what it meant |
-| **Followed Metric** | A metric delivered to a follower | metric, follower, frequency (Daily, Weekly, Monthly), active, last sent, last value, last error |
+| **Follow** | A metric or a Studio number card followed as a digest or an alert | metric or number card, kind (Digest, Alert), condition and limit (Alert), check every (minutes), follower, frequency (Daily, Weekly, Monthly), active, state (Inside, Crossed), last checked, last sent, last value, last error |
+| **Metric Import** | A Wren model brought in for review | Wren model, mapped to, summary, review, created metrics, imported by |
 | **External Source** | A dataset the engine reads, and who sees what of it | name, fresh within (minutes), rows each reader sees, columns for some roles |
 | Term | A small table linking a metric or dataset to glossary terms | term |
 
@@ -263,7 +265,6 @@ The server needs the engine's address, the setting `metrics.engine_url` (`ferrum
 | `GET /api/app/metrics/impact?metric=` | The metrics a change would reach |
 | `GET /api/app/metrics/dataset?name=&format=csv\|ndjson` | A certified dataset for a warehouse |
 | `GET /api/app/metrics/values?since=` | Kept values after a time |
-| `POST /api/app/metrics/import/wren` | Review a Wren model into drafts |
 
 Operations (the same reads through the gate, for people's screens, Studio's tiles, processes and agents over MCP; each
 a query, read with the caller's own rights, writing nothing):
@@ -273,8 +274,9 @@ a query, read with the caller's own rights, writing nothing):
 | `metrics.metric.value` | A metric's value for the caller, its unit, lineage and stale sources |
 | `metrics.metric.series` (`bucket`, `periods`) | A metric's value period by period, the current one partial |
 | `metrics.metric.impact` | The metrics the caller may read that are composed of it |
+| `metrics.metric_import.accept` | Bring the accepted measures of a reviewed Wren model in as drafts, all or none |
 
-Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery of followed metrics.
+Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery of followed metrics and the check of alerts.
 
 ## 🔌 Integrations
 
@@ -287,7 +289,8 @@ Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery
 | **Wren** | Semantic models (MDL) are reviewed into drafts, and planned by Wren's engine | Wren model files |
 | **Data lakes** | CSV or Parquet files read by Metrics' engine | The engine service and its token |
 | **Warehouses and loaders** | Load datasets and values over HTTPS as CSV or JSON lines | An API key |
-| **Notifications** | Followed-metric digests by the person's chosen channel | None |
+| **Studio** | A number card can be followed as a digest or an alert, read as the follower | Part of the platform |
+| **Notifications** | Followed-metric digests and alerts by the person's chosen channel | None |
 
 ## 📊 How it compares
 
@@ -314,7 +317,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | Followed metrics delivered on a schedule | ✅ | 🟡¹ | 🟡¹ | ✅ | ✅ | ✅ |
 | Dashboards with charts | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Targets, goals and status | ❌ | ✅ | ✅ | ✅ | ✅ | 🟡¹ |
-| Alerts when a value crosses a limit | ❌ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
+| Alerts when a value crosses a limit | ✅ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
 | Many ready-made data connectors | ❌⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Share, embed or show on a TV | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Mobile app | ❌ | 🟡¹ | 🟡¹ | ✅ | ✅ | 🟡¹ |
@@ -351,6 +354,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 
 ### ✅ Recently shipped
 
+- [x] **0.13.0** Follows of a metric or a Studio number card as a digest or an alert; the Wren import is a record and an operation, not a route; external reads that hold the gate's connection are bounded per workspace.
 - [x] **0.12.0** A metric's value, series and impact are operations agents and Studio's tiles call through the gate.
 - [x] **0.11.2** Every action carries a contract: effect, what it returns, what done means.
 - [x] **0.11.1** Endpoints need a Metrics role; a digest is delivered once; one active follow per person and metric.
@@ -371,7 +375,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 
 **Seeing and steering**
 - [ ] **Targets and thresholds** on a metric, with a status (on track, at risk, off track).
-- [ ] **Alerts** when a value crosses a target, to the people who follow it.
+- [ ] **Alerts on a target's status**, not only on a limit the follower sets.
 - [ ] **A chart on the metric page**: the series as a line or bars, with the partial period marked.
 - [ ] **Boards of metrics**: a page that lays chosen certified metrics side by side for a team or a screen.
 
