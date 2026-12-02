@@ -43,7 +43,7 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 | **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 6 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5` (core, Studio and the calculation crate); the optional engine for external datasets |
 | **Works with** | Objectives (key results measured by a metric), Intelligence (questions about metrics), ERP and any app whose records a metric counts, warehouses and loaders |
-| **Languages** | English, Arabic and Hindi (14 interface words and 95 names in each), right-to-left |
+| **Languages** | English, Arabic and Hindi (49 interface words and 136 names in each), right-to-left |
 | **Tests** | 45 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 5 interface tests |
 | **Licence** | AGPL-3.0-only |
 
