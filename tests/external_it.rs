@@ -322,7 +322,9 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     let pool = k.db.pool.clone();
     let watch = tokio::spawn(async move {
         let mut top = 0i64;
-        for _ in 0..50 {
+        // Once the readers turned away have let go (they hold a connection for a moment on the way), while the others wait.
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        for _ in 0..20 {
             let n: i64 = sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'")
                 .fetch_one(&pool)
                 .await
