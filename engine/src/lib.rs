@@ -6,7 +6,9 @@
 //! a heavy query cannot take the server down with it.
 //!
 //! * **Datasets are the operator's** (`engine.json`): each named, of one workspace, a CSV or Parquet
-//!   file or a directory of them. A query names none of them, only the models of its own semantic model.
+//!   file or a directory of them, on disk or under a prefix of an S3-compatible store the operator lists (`stores`,
+//!   read-only: `"path": "s3://lake/orders/"` is the prefix `orders/` of the store called `lake`). A query names none of
+//!   them, only the models of its own semantic model.
 //! * **Who sees what is Ferrum's to say.** Each query carries, for every dataset its model reads, the rows
 //!   the reader may see (a column among values) and the columns hidden from them. The dataset is read
 //!   through a table that filters its rows and leaves out those columns in its own scan, whatever query
@@ -38,6 +40,7 @@ use datafusion::datasource::{TableProvider, TableType};
 use datafusion::error::DataFusionError;
 use datafusion::execution::context::SQLOptions;
 use datafusion::execution::disk_manager::{DiskManagerBuilder, DiskManagerMode};
+use datafusion::execution::object_store::ObjectStoreUrl;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion::functions::string::expr_fn::lower;
 use datafusion::logical_expr::Expr;
@@ -51,6 +54,9 @@ use datafusion::sql::parser::Statement as Parsed;
 use datafusion::sql::sqlparser::ast::{Expr as SqlExpr, ObjectName, Statement as SqlStatement, Visit, Visitor};
 use datafusion::sql::sqlparser::dialect::GenericDialect;
 use datafusion::sql::sqlparser::parser::Parser;
+use object_store::ObjectStore;
+use object_store::aws::AmazonS3Builder;
+use object_store::path::Path as ObjectPath;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -87,8 +93,33 @@ const MOST_DEPTH: usize = 100;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub datasets: Vec<Dataset>,
+    /// S3-compatible stores a dataset's `path` may name (`s3://<store>/<prefix>`), by the name datasets give them.
+    #[serde(default)]
+    pub stores: BTreeMap<String, Store>,
     #[serde(default)]
     pub limits: Limits,
+}
+
+/// An S3-compatible store the operator lists: read, never written. Its keys are read from files, as the token is
+/// (mounted secrets), and appear nowhere else: not in the configuration, an answer, an error or the log. With no key
+/// files the store's own credential sources are used (a container's or pod's identity).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Store {
+    /// `s3://<bucket>`.
+    pub url: String,
+    /// The store's own address, when it is not Amazon's.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub access_key_file: Option<PathBuf>,
+    #[serde(default)]
+    pub secret_key_file: Option<PathBuf>,
+    /// Plain http to `endpoint`, for a store on a private network.
+    #[serde(default)]
+    pub allow_http: bool,
 }
 
 /// One dataset: how models name it, whose it is, and where its files are.
@@ -100,7 +131,8 @@ pub struct Dataset {
     /// The workspace it belongs to, by slug or by id. No other workspace reads it.
     pub workspace: String,
     pub format: Format,
-    /// A file, or a directory of files of that format.
+    /// A file, or a directory of files of that format; or `s3://<store>/<prefix>`: the objects under a prefix of one of
+    /// the configuration's `stores` (a prefix only: no `..`, nothing outside the store's bucket).
     pub path: PathBuf,
 }
 
@@ -262,6 +294,66 @@ impl std::fmt::Display for Refused {
 pub struct Engine {
     config: Config,
     permits: Semaphore,
+    /// Each store of the configuration, built once: its bucket's address and the client.
+    stores: BTreeMap<String, (String, Arc<dyn ObjectStore>)>,
+}
+
+/// `s3://<store>/<prefix>` split: the store's name and the prefix, or nothing for a path on disk.
+fn store_path(path: &Path) -> Option<(String, String)> {
+    let text = path.to_str()?;
+    let rest = text.strip_prefix("s3://")?;
+    let (store, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+    Some((store.to_string(), prefix.to_string()))
+}
+
+/// A key prefix as an object store takes it: relative, with no `.` or `..` and no empty part before the last.
+fn prefix_of(prefix: &str) -> Result<ObjectPath, String> {
+    if prefix.starts_with('/') || prefix.split('/').any(|p| p == "." || p == "..") || prefix.contains("//") || prefix.contains('\\') {
+        return Err("its prefix is relative, inside its bucket: no .., no empty part".into());
+    }
+    ObjectPath::parse(prefix.trim_end_matches('/')).map_err(|_| "its prefix is not a key an object store takes".to_string())
+}
+
+/// A key a file holds, trimmed: why not, in plain words, never what was in the file.
+fn key_of(file: &Path, what: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{what}: {} cannot be read ({})", file.display(), e.kind()))?;
+    let key = text.trim().to_string();
+    if key.is_empty() {
+        return Err(format!("{what}: {} is empty", file.display()));
+    }
+    Ok(key)
+}
+
+/// The client for `store`, called `name`: its bucket's address and the client.
+fn build_store(name: &str, store: &Store) -> Result<(String, Arc<dyn ObjectStore>), String> {
+    let bucket = store.url.strip_prefix("s3://").map(|b| b.trim_end_matches('/')).filter(|b| !b.is_empty() && !b.contains('/'));
+    let bucket = bucket.ok_or_else(|| format!("store {name}: its url is s3://<bucket>"))?;
+    if store.access_key_file.is_some() != store.secret_key_file.is_some() {
+        return Err(format!("store {name}: give both key files, or neither"));
+    }
+    let mut b = AmazonS3Builder::new().with_bucket_name(bucket);
+    if let Some(region) = &store.region {
+        b = b.with_region(region);
+    } else if store.endpoint.is_some() {
+        b = b.with_region("us-east-1");
+    }
+    if let Some(endpoint) = &store.endpoint {
+        if endpoint.starts_with("http://") && !store.allow_http {
+            return Err(format!("store {name}: plain http needs allow_http"));
+        }
+        if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
+            return Err(format!("store {name}: its endpoint is an http or https address"));
+        }
+        // A store on its own address is read by path (bucket in the path), as such stores take it.
+        b = b.with_endpoint(endpoint).with_allow_http(store.allow_http).with_virtual_hosted_style_request(false);
+    }
+    if let (Some(access), Some(secret)) = (&store.access_key_file, &store.secret_key_file) {
+        b = b
+            .with_access_key_id(key_of(access, &format!("store {name}'s access key"))?)
+            .with_secret_access_key(key_of(secret, &format!("store {name}'s secret key"))?);
+    }
+    let client = b.build().map_err(|e| format!("store {name}: it cannot be set up ({e})"))?;
+    Ok((format!("s3://{bucket}"), Arc::new(client)))
 }
 
 /// A query's own context, its datasets as the reader may see them, and the SQL Wren planned.
@@ -278,6 +370,13 @@ fn simple_name(name: &str) -> bool {
 impl Engine {
     /// The engine for `config`, or why it cannot run.
     pub fn new(config: Config) -> Result<Engine, String> {
+        Self::with_stores(config, BTreeMap::new())
+    }
+
+    /// As `new`, with the clients of some stores given (a store in memory, in a test) in place of the ones built from
+    /// their entries.
+    #[doc(hidden)]
+    pub fn with_stores(config: Config, given: BTreeMap<String, Arc<dyn ObjectStore>>) -> Result<Engine, String> {
         let l = &config.limits;
         if l.rows == 0 || l.millis == 0 || l.memory_mb == 0 || l.concurrent == 0 {
             return Err("limits: rows, millis, memory_mb and concurrent are each at least 1".into());
@@ -293,11 +392,29 @@ impl Engine {
             if !seen.insert((d.workspace.clone(), d.name.clone())) {
                 return Err(format!("dataset {} is listed twice for {}", d.name, d.workspace));
             }
-            if !d.path.is_absolute() {
-                return Err(format!("dataset {}: its path is absolute", d.name));
+            match store_path(&d.path) {
+                None if !d.path.is_absolute() => return Err(format!("dataset {}: its path is absolute", d.name)),
+                None => {}
+                Some((store, prefix)) => {
+                    if !config.stores.contains_key(&store) {
+                        return Err(format!("dataset {}: {store} is not one of the stores listed", d.name));
+                    }
+                    prefix_of(&prefix).map_err(|why| format!("dataset {}: {why}", d.name))?;
+                }
             }
         }
-        Ok(Engine { permits: Semaphore::new(l.concurrent), config })
+        let mut stores = BTreeMap::new();
+        for (name, store) in &config.stores {
+            if !simple_name(name) {
+                return Err(format!("store {name}: a name is lower-case letters, digits and _"));
+            }
+            let built = match given.get(name) {
+                Some(client) => (store.url.strip_prefix("s3://").map(|b| format!("s3://{}", b.trim_end_matches('/'))).unwrap_or_default(), Arc::clone(client)),
+                None => build_store(name, store)?,
+            };
+            stores.insert(name.clone(), built);
+        }
+        Ok(Engine { permits: Semaphore::new(l.concurrent), config, stores })
     }
 
     pub fn datasets(&self) -> usize {
@@ -363,6 +480,17 @@ impl Engine {
         within(bound, millis, tokio::spawn(async move { self.check(&q).await })).await
     }
 
+    /// When the newest file of `listed` was written: on disk, its modified time; in a store, the newest object directly
+    /// under its prefix.
+    async fn written_at(&self, listed: &Dataset) -> Option<String> {
+        let Some((store, prefix)) = store_path(&listed.path) else { return written_at(&listed.path) };
+        let (_, client) = self.stores.get(&store)?;
+        let prefix = prefix_of(&prefix).ok()?;
+        let found = client.list_with_delimiter(Some(&prefix)).await.ok()?;
+        let newest = found.objects.iter().map(|o| o.last_modified).max()?;
+        Some(newest.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    }
+
     /// How long a query may run once it has its turn.
     fn time(&self) -> Duration {
         Duration::from_millis(self.config.limits.millis)
@@ -410,10 +538,10 @@ impl Engine {
                 .find(|d| &d.name == dataset && (d.workspace == q.workspace || (!q.tenant.is_empty() && d.workspace == q.tenant)))
                 .ok_or_else(|| Refused::new(404, format!("{dataset} is not a dataset of this workspace")))?;
             let a = allowed.get(dataset.as_str()).ok_or_else(|| Refused::invalid(format!("what this reader may see of {dataset} was not said")))?;
-            let view = restricted(&ctx, listed, a).await?;
+            let view = restricted(&ctx, listed, a, &self.stores).await?;
             ctx.register_table(dataset.as_str(), Arc::clone(&view)).map_err(|e| Refused::new(500, format!("{dataset} cannot be registered: {e}")))?;
             providers.insert(dataset.clone(), view);
-            written.push(Written { name: dataset.clone(), written_at: written_at(&listed.path) });
+            written.push(Written { name: dataset.clone(), written_at: self.written_at(listed).await });
         }
         // One SELECT, of the model's models alone.
         let state = ctx.state();
@@ -563,15 +691,30 @@ impl Shape {
 /// `listed` as `a` lets its reader see it: only the rows the rules allow, without the hidden columns. Its
 /// files are registered just long enough to be read as a table, under a name of the engine's own, and taken
 /// out again: what stays is the reader's table, under the dataset's name.
-async fn restricted(ctx: &SessionContext, listed: &Dataset, a: &Allowed) -> Result<Arc<dyn TableProvider>, Refused> {
-    let path = listed.path.to_string_lossy().to_string();
+async fn restricted(
+    ctx: &SessionContext,
+    listed: &Dataset,
+    a: &Allowed,
+    stores: &BTreeMap<String, (String, Arc<dyn ObjectStore>)>,
+) -> Result<Arc<dyn TableProvider>, Refused> {
+    let mut path = listed.path.to_string_lossy().to_string();
     // Why is the operator's to know, in the engine's log: the reader is told it cannot be read now.
     let unreadable = |e: DataFusionError| {
         eprintln!("ferrum-metrics-engine: {} cannot be read: {e}", listed.name);
         Refused::new(503, format!("{} cannot be read now", listed.name))
     };
-    if !listed.path.exists() {
-        return Err(Refused::new(503, format!("{} cannot be read now: nothing is at its path", listed.name)));
+    match store_path(&listed.path) {
+        // Under a prefix of the operator's store: the store's client is the query's own, for that bucket alone.
+        Some((store, prefix)) => {
+            let (bucket, client) = stores.get(&store).ok_or_else(|| Refused::new(503, format!("{} cannot be read now", listed.name)))?;
+            let url = ObjectStoreUrl::parse(bucket).map_err(unreadable)?;
+            ctx.register_object_store(url.as_ref(), Arc::clone(client));
+            let one = prefix.ends_with(".csv") || prefix.ends_with(".parquet");
+            let below = prefix.trim_end_matches('/');
+            path = if below.is_empty() { format!("{bucket}/") } else { format!("{bucket}/{below}{}", if one { "" } else { "/" }) };
+        }
+        None if !listed.path.exists() => return Err(Refused::new(503, format!("{} cannot be read now: nothing is at its path", listed.name))),
+        None => {}
     }
     let files = format!("__dataset_{}", listed.name);
     match listed.format {

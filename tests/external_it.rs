@@ -94,7 +94,7 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     listener.set_nonblocking(true).unwrap();
     let listener = tokio::net::TcpListener::from_std(listener).unwrap();
     let csv = |name: &str| Dataset { name: name.into(), workspace: "lake".into(), format: Format::Csv, path: dir.join("orders.csv") };
-    let engine = Arc::new(Engine::new(Config { datasets: vec![csv("orders_lake")], limits: Limits::default() }).unwrap());
+    let engine = Arc::new(Engine::new(Config { datasets: vec![csv("orders_lake")], stores: Default::default(), limits: Limits::default() }).unwrap());
 
     let url = std::env::var("FERRUM_METRICS_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://ferrum:ferrum@localhost:5432/ferrum_metrics_test".into());
     let db = Db::connect(DbConfig { url: url.clone(), max_connections: 16, ..Default::default() }).await.expect("connect");

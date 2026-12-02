@@ -287,7 +287,7 @@ Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery
 | **ERP and other apps** | A metric counts any record through Studio, with the reader's rights | Rights on the records |
 | **Studio** | The report builder defines metrics and datasets | Part of the platform |
 | **Wren** | Semantic models (MDL) are reviewed into drafts, and planned by Wren's engine | Wren model files |
-| **Data lakes** | CSV or Parquet files read by Metrics' engine | The engine service and its token |
+| **Data lakes** | CSV or Parquet files, on disk or in S3-compatible object storage the operator lists, read by Metrics' engine | The engine service and its token |
 | **Warehouses and loaders** | Load datasets and values over HTTPS as CSV or JSON lines | An API key |
 | **Studio** | A number card can be followed as a digest or an alert, read as the follower | Part of the platform |
 | **Notifications** | Followed-metric digests and alerts by the person's chosen channel | None |

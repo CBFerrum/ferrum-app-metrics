@@ -34,6 +34,7 @@ fn engine(dir: &Path, limits: Limits) -> Engine {
     let d = |name: &str, workspace: &str, file: &str| Dataset { name: name.into(), workspace: workspace.into(), format: Format::Csv, path: dir.join(file) };
     let config = Config {
         datasets: vec![d("orders_lake", "acme", "orders.csv"), d("regions_lake", "acme", "regions.csv"), d("orders_lake", "globex", "globex.csv")],
+        stores: Default::default(),
         limits,
     };
     Engine::new(config).expect("an engine")

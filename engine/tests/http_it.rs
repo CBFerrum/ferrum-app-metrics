@@ -32,6 +32,7 @@ async fn the_engine_over_http() {
     std::fs::write(dir.join("orders.csv"), "id,total\n1,100.00\n2,50.00\n").unwrap();
     let config = Config {
         datasets: vec![Dataset { name: "orders_lake".into(), workspace: "acme".into(), format: Format::Csv, path: dir.join("orders.csv") }],
+        stores: Default::default(),
         limits: Limits::default(),
     };
     let engine = Arc::new(Engine::new(config).unwrap());
