@@ -10,8 +10,9 @@
 //! * `warehouse`: a dataset's rows as CSV or JSON lines, and metrics' kept values since a time, for
 //!   a warehouse to load with an API key's rights.
 //! * `site`: `/api/app/metrics/value`, a metric's value for whoever asks, and the warehouse feed.
-//! * `delivery`: certified metrics delivered to whoever follows them, daily, weekly or monthly,
+//! * `delivery`: certified metrics, and Studio number cards, delivered to whoever follows them, daily, weekly or monthly,
 //!   read with their own rights and kept as values.
+//! * `alerts`: a follower told, once each time, when a metric or a card they follow crosses a limit they set.
 //! * `wren`: a Wren semantic model reviewed against the metrics defined here, its accepted measures
 //!   brought in as drafts; never a second authority, never an approximation.
 //! * `engine`: metrics read from external datasets through a Wren semantic model, asked of Metrics' engine
@@ -21,6 +22,7 @@
 //! This app's own design; no code was copied (docs/PROVENANCE.md). Hooks are registered per entity,
 //! so a workspace without the `metrics` package never runs them.
 
+mod alerts;
 mod dataset;
 mod delivery;
 mod engine;
@@ -54,6 +56,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("Metric", Arc::new(metric::MetricHook))
         .register("Dataset", Arc::new(dataset::DatasetHook))
         .register("MetricSubscription", Arc::new(delivery::SubscriptionHook))
+        .register("MetricImport", Arc::new(wren::ImportHook))
         .register("ExternalSource", Arc::new(engine::SourceHook));
     hooks.add_site("metrics", Arc::new(site::MetricsSite));
     // The engine's token file, rendered as each engine starts (`ferrum task render service:metrics-engine`).
@@ -63,7 +66,8 @@ pub fn register(hooks: &mut HookRegistry) {
 /// Asks the engine as Metrics does (`check` or `query`, with the token its vault carries): its answer. For tests.
 #[doc(hidden)]
 pub async fn ask_engine(k: &Kernel, path: &str, body: &Value) -> Result<Value> {
-    engine::ask(k, path, body).await
+    let tenant = body["tenant"].as_str().and_then(|t| t.parse().ok()).unwrap_or_default();
+    engine::ask(k, tenant, path, body).await
 }
 
 /// This app's reports: none of its own yet.
@@ -75,12 +79,17 @@ pub fn reports() -> Vec<Arc<dyn ReportSource>> {
 /// for one engine read already under way (15 s).
 const UPKEEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(240);
 
-/// Upkeep, for one workspace: its followed metrics delivered on the day they are due.
+/// Upkeep, for one workspace: its followed metrics and cards delivered on the day they are due, and its alerts checked.
 pub async fn maintenance(k: &Kernel, tenant: Uuid) -> Result<()> {
     let deadline = std::time::Instant::now() + UPKEEP_BUDGET;
-    delivery::deliver(k, tenant, deadline).await.map(|_| ())
+    // One kind failing does not stop the other.
+    let digests = delivery::deliver(k, tenant, deadline).await;
+    let alerts = alerts::check(k, tenant, deadline).await;
+    digests.and(alerts).map(|_| ())
 }
 
+#[doc(hidden)]
+pub use alerts::{Watch, check_due as check_alerts_due, due as alerts_due};
 #[doc(hidden)]
 pub use delivery::{Due, deliver_due, due as digests_due};
 

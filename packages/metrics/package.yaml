@@ -1,15 +1,15 @@
 package: metrics
-version: 0.2.0
+version: 0.2.1
 label: Metrics
 description: "Metrics and datasets defined once on Studio, certified by a steward, kept under change control with their lineage, read with each person's own rights, loaded into a warehouse, and a glossary"
-depends: [core]
+depends: [core, studio]
 
 modules:
   - name: metrics
     label: Metrics
     icon: layout-dashboard
     order: 62
-    items: [Metric, Dataset, BusinessTerm, MetricSnapshot, MetricSubscription, ExternalSource]
+    items: [Metric, Dataset, BusinessTerm, MetricSnapshot, MetricSubscription, MetricImport, ExternalSource]
 
 roles:
   - name: Metric Author
@@ -21,6 +21,7 @@ roles:
       - {entity: MetricSnapshot, read: true, if_owner: true}
       - {entity: MetricSubscription, read: true, write: true, create: true, delete: true, if_owner: true}
       - {entity: ExternalSource, read: true}
+      - {entity: MetricImport, read: true, write: true, create: true, delete: true, if_owner: true}
   - name: Data Steward
     description: Certifies and deprecates metrics and datasets, and keeps the glossary.
     permissions:
@@ -30,6 +31,7 @@ roles:
       - {entity: MetricSnapshot, read: true, export: true, if_owner: true}
       - {entity: ExternalSource, read: true, write: true, create: true, delete: true}
       - {entity: MetricSubscription, read: true, write: true, create: true, delete: true, if_owner: true}
+      - {entity: MetricImport, read: true, write: true, create: true, delete: true, if_owner: true}
   - name: Metric Reader
     description: Reads certified metrics and datasets, with their own rights to the records they count, and loads them into a warehouse.
     permissions:
@@ -52,3 +54,4 @@ personal_data:
   - {entity: BusinessTerm, match: owner, erase: [owner]}
   - {entity: MetricSnapshot, match: read_by, erase: [read_by]}
   - {entity: MetricSubscription, match: subscriber, erase: [subscriber]}
+  - {entity: MetricImport, match: imported_by, erase: [imported_by]}

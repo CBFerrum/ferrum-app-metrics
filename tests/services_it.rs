@@ -27,9 +27,11 @@ async fn replica(database_url: String) -> (Arc<Kernel>, Vault, Vault) {
     vault::open(&db, opener, false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_metrics::packages().expect("app packages"));
+    packages.extend(ferrum_studio::packages().expect("studio's packages"));
     let mut hooks = HookRegistry::default();
     let platform = hooks.platform_vault();
     let mut metrics = None;
+    hooks.app("studio", &[], ferrum_studio::register);
     hooks.app("metrics", &[], |h| {
         ferrum_app_metrics::register(h);
         metrics = Some(h.vault());

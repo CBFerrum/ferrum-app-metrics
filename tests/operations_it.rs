@@ -12,7 +12,10 @@ use uuid::Uuid;
 static KIT: OnceCell<Kit> = OnceCell::const_new();
 
 async fn kit() -> &'static Kit {
-    KIT.get_or_init(|| async { Kit::boot(&database("FERRUM_METRICS_OPERATIONS_TEST_DATABASE_URL"), &[app!("metrics", ferrum_app_metrics)]).await }).await
+    KIT.get_or_init(|| async {
+        Kit::boot(&database("FERRUM_METRICS_OPERATIONS_TEST_DATABASE_URL"), &[app!("studio", ferrum_studio), app!("metrics", ferrum_app_metrics)]).await
+    })
+    .await
 }
 
 struct Shop {

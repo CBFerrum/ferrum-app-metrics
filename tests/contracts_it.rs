@@ -8,7 +8,8 @@ use serde_json::json;
 #[test]
 fn contracts_are_served() {
     run(async {
-        let kit = Kit::boot(&database("FERRUM_METRICS_CONTRACTS_TEST_DATABASE_URL"), &[app!("metrics", ferrum_app_metrics)]).await;
+        let kit =
+            Kit::boot(&database("FERRUM_METRICS_CONTRACTS_TEST_DATABASE_URL"), &[app!("studio", ferrum_studio), app!("metrics", ferrum_app_metrics)]).await;
         let ws = kit.workspace("promises", &["metrics"], json!({"timezone": "UTC"})).await;
         for (id, says) in [
             ("metrics.metric.certify", "Certified"),

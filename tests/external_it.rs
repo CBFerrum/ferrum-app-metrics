@@ -12,6 +12,7 @@
 //! All: 185.5. North: 150. South: 35.5. Ann's, by address in any case: 125.5. Per customer (two of them),
 //! for a reader of the North: 75. Against a real PostgreSQL (`FERRUM_METRICS_TEST_DATABASE_URL`).
 
+use ferrum_kernel::capability::Invocation;
 use ferrum_kernel::tenant::NewTenant;
 use ferrum_kernel::vault::{New, Rule, Scope, Zeroizing};
 use ferrum_kernel::{Ctx, Db, DbConfig, Doc, Error, HookRegistry, Kernel, KernelSettings};
@@ -108,10 +109,12 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     ferrum_kernel::vault::open(&db, opener, false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_metrics::packages().expect("app packages"));
+    packages.extend(ferrum_studio::packages().expect("studio's packages"));
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
     // As the server registers it, with its own vault handle; the test keeps one too, to look at what Metrics keeps there.
     let mut vault = None;
+    hooks.app("studio", &[], ferrum_studio::register);
     hooks.app("metrics", &[], |h| {
         ferrum_app_metrics::register(h);
         vault = Some(h.vault());
@@ -310,6 +313,55 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     }
     tx.rollback().await.unwrap();
 
+    // ───────────── the gate holds a connection while it asks: a workspace holds only its share of them ─────────────
+    // An engine that answers after a while, counting how many it is answering at once: twelve readers at the gate's query
+    // operation at once, and the connections in the pool held open in a transaction meanwhile, never pass the bound.
+    let (slow, most) = slow_engine(std::time::Duration::from_millis(1500)).await;
+    resolve(Some(format!("http://127.0.0.1:{slow}")));
+    let metric = uid(&revenue["id"]);
+    let pool = k.db.pool.clone();
+    let watch = tokio::spawn(async move {
+        let mut top = 0i64;
+        for _ in 0..50 {
+            let n: i64 = sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            top = top.max(n);
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        top
+    });
+    let mut readers = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let (k, who) = (k.clone(), north.clone());
+        readers.spawn(async move { k.invoke(&who, Invocation::new("metrics.metric.value", json!({"id": metric.to_string(), "params": {}}))).await });
+    }
+    let (mut read, mut turned_away) = (0, 0);
+    while let Some(r) = readers.join_next().await {
+        match r.unwrap() {
+            Ok(_) => read += 1,
+            Err(Error::Unavailable(m)) if m.contains("too many figures at once") => turned_away += 1,
+            Err(e) => panic!("another refusal: {e:?}"),
+        }
+    }
+    let held = watch.await.unwrap();
+    let asked = most.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(read + turned_away, 12);
+    assert!((1..=4).contains(&asked), "the engine was answering {asked} at once: at most the workspace's four");
+    assert!(turned_away >= 1 && read >= 1, "{read} read, {turned_away} turned away");
+    assert!((1..=4).contains(&held), "{held} connections held open meanwhile: the gate's, at most four");
+    // Reads that hold no connection (an endpoint's) wait their turn instead: all twelve are answered.
+    let mut readers = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let (k, who) = (k.clone(), north.clone());
+        readers.spawn(async move { value(&k, &who, "Lake revenue").await });
+    }
+    while let Some(r) = readers.join_next().await {
+        assert_eq!(r.unwrap().unwrap().0, "7", "the stand-in engine's answer, after its wait");
+    }
+    resolve(Some(format!("http://127.0.0.1:{port}")));
+
     // ───────────── the engine gone: no value, said so ─────────────
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
@@ -317,4 +369,46 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     let gone = format!("{:?}", value(&k, &north, "Lake revenue").await);
     assert!(!gone.contains("127.0.0.1") && !gone.contains("http"), "the engine's address is not the reader's: {gone}");
     refused(value(&k, &north, "Revenue per customer").await, "cannot be reached");
+}
+
+/// An engine that answers every query after `delay` with the number 7, and the most it was answering at once.
+async fn slow_engine(delay: std::time::Duration) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let top = most.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { break };
+            let (now, most) = (now.clone(), most.clone());
+            tokio::spawn(async move {
+                // The request, headers and body.
+                let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    got.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
+                        let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if got.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                tokio::time::sleep(delay).await;
+                now.fetch_sub(1, SeqCst);
+                let body = r#"{"rows": [["7"]], "datasets": [{"name": "orders_lake", "written_at": null}]}"#;
+                let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (port, top)
 }
