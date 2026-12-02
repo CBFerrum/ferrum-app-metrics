@@ -41,6 +41,8 @@ static TURNS: LazyLock<Mutex<HashMap<Uuid, Arc<Semaphore>>>> = LazyLock::new(Def
 tokio::task_local! {
     /// Whether the code running holds a connection of the pool open while it waits (the gate's transaction).
     static HELD: bool;
+    /// Whether its permit was taken before it began (an external metric's own read), so asking the engine takes none more.
+    static PERMITTED: bool;
 }
 
 /// `work`, run by code that holds a connection open meanwhile: its reads of the engine are bounded per workspace.
@@ -48,16 +50,27 @@ pub(crate) async fn held<F: Future>(work: F) -> F::Output {
     HELD.scope(true, work).await
 }
 
+/// `work` for a metric that is read from the engine itself, run by code that holds a connection open: the workspace's permit
+/// is taken first, before anything else is read, so a read turned away has held the gate's connection only for a moment and
+/// asked the pool for no more.
+pub(crate) async fn held_first<T>(tenant: Uuid, work: impl Future<Output = Result<T>>) -> Result<T> {
+    let _permit = turn(tenant, true).await?;
+    HELD.scope(true, PERMITTED.scope(true, work)).await
+}
+
 /// This workspace's permit to ask the engine: at once, or refused when the gate holds a connection and the workspace's
-/// share of them is in use; waiting up to the engine's own limit otherwise.
-async fn turn(tenant: Uuid) -> Result<tokio::sync::OwnedSemaphorePermit> {
+/// share of them is in use; waiting up to the engine's own limit otherwise. None when the read took its permit first.
+async fn turn(tenant: Uuid, held: bool) -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    if !held && PERMITTED.try_with(|p| *p).unwrap_or(false) {
+        return Ok(None);
+    }
     let turns = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(tenant).or_insert_with(|| Arc::new(Semaphore::new(HELD_AT_ONCE))).clone();
     let busy = || Error::Unavailable("Metrics' engine is being asked for too many figures at once in this workspace: try again in a moment".into());
-    if HELD.try_with(|h| *h).unwrap_or(false) {
-        return turns.try_acquire_owned().map_err(|_| busy());
+    if held || HELD.try_with(|h| *h).unwrap_or(false) {
+        return turns.try_acquire_owned().map(Some).map_err(|_| busy());
     }
     match tokio::time::timeout(Duration::from_secs(ENGINE_SECS), turns.acquire_owned()).await {
-        Ok(Ok(permit)) => Ok(permit),
+        Ok(Ok(permit)) => Ok(Some(permit)),
         _ => Err(busy()),
     }
 }
@@ -249,7 +262,7 @@ pub(crate) fn address() -> Option<String> {
 
 /// The engine's answer to `path` with `body`, or why there is none.
 pub(crate) async fn ask(k: &Kernel, tenant: Uuid, path: &str, body: &Value) -> Result<Value> {
-    let _turn = turn(tenant).await?;
+    let _turn = turn(tenant, false).await?;
     let base =
         address().ok_or_else(|| Error::Unavailable("Metrics' engine for external sources is not set up on this server (FERRUM_METRICS_ENGINE_URL)".into()))?;
     let address = format!("{}/{path}", base.trim_end_matches('/'));
