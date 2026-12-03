@@ -185,6 +185,7 @@
   module: metrics
   title_field: summary
   owner_fields: [imported_by]
+  agent: {money: false, decides: false, sends: false}
   description: A Wren semantic model brought in for review, never a second authority. Each cube measure is compared with the metrics defined here; the ones with an exact meaning that nothing here means already are brought in as drafts, for a steward to certify, when accepted.
   fields:
     - {name: mdl, type: json, required: true, label: Wren Model, description: "A Wren manifest: models and cubes"}
@@ -203,6 +204,7 @@
         effect: transactional_action
         returns: {type: object, properties: {created: {type: array, items: {type: object}}}}
         completion: "The review is made again against the metrics as they are now, and each accepted measure is a draft Metric made with the caller's own rights, all or none; the import keeps what was made"
+        agent: {money: false, destructive: false, decides: false}
   list: {columns: [summary, imported_by], sort: created_at desc}
 
 - name: Dataset
