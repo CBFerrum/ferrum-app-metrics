@@ -175,7 +175,7 @@ fn total(me: &str, values: impl IntoIterator<Item = Decimal>) -> Result<Decimal>
 }
 
 /// A cell's number, exact; nothing counted is zero.
-fn number(v: &Value) -> Decimal {
+pub(crate) fn number(v: &Value) -> Decimal {
     match v {
         Value::String(s) => s.parse().unwrap_or_default(),
         Value::Number(n) => n.to_string().parse().unwrap_or_default(),
@@ -748,6 +748,15 @@ fn series_at<'a>(k: &'a Kernel, ctx: &'a Ctx, doc: &'a Doc, bucket: Bucket, from
     })
 }
 
+/// `read` of the metric `doc` by code that holds a connection of the pool open (the gate's transaction), with the engine's
+/// reads bounded per workspace (`engine::held`): a metric read from the engine itself takes its permit before anything else.
+async fn gated<T>(ctx: &Ctx, doc: &Doc, read: impl Future<Output = Result<T>>) -> Result<T> {
+    match kind_of(doc) {
+        Ok(Kind::External(_)) => crate::engine::held_first(ctx.tenant, read).await,
+        _ => crate::engine::held(read).await,
+    }
+}
+
 pub struct MetricHook;
 
 #[async_trait]
@@ -790,7 +799,7 @@ impl DocHook for MetricHook {
             }
             Kind::Composed { parts, .. } => check_parts(hc.kernel, hc.ctx, s(doc, "metric_name").unwrap_or_default(), &parts).await?,
             // Planned by the engine on the saver's own view of its datasets: read-only, within a time limit.
-            Kind::External(e) => crate::engine::check(hc.kernel, hc.ctx, &e).await?,
+            Kind::External(e) => crate::engine::held_first(hc.ctx.tenant, crate::engine::check(hc.kernel, hc.ctx, &e)).await?,
         }
         Ok(())
     }
@@ -815,11 +824,13 @@ impl DocHook for MetricHook {
             "deprecate" => deprecate(hc, "Metric", doc, params).await.map(Some),
             // Reads, through the gate as through `/value`, `/series` and `/impact`: the caller's own rights, nothing written.
             "value" => {
-                readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
-                value_json(hc.kernel, hc.ctx, doc).await.map(Some)
+                let read = async {
+                    readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
+                    value_json(hc.kernel, hc.ctx, doc).await
+                };
+                gated(hc.ctx, doc, read).await.map(Some)
             }
             "series" => {
-                readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
                 let bucket: Bucket = serde_json::from_value(params.get("bucket").cloned().unwrap_or(Value::Null))
                     .map_err(|_| Error::field("bucket", "is day, week, month, quarter, year, fiscal_quarter or fiscal_year"))?;
                 let periods = params
@@ -827,14 +838,18 @@ impl DocHook for MetricHook {
                     .and_then(|p| p.as_u64().or_else(|| p.as_str()?.trim().parse().ok()))
                     .and_then(|p| u32::try_from(p).ok())
                     .ok_or_else(|| Error::field("periods", "is a number"))?;
-                series_json(hc.kernel, hc.ctx, doc, bucket, periods).await.map(Some)
+                let read = async {
+                    readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
+                    series_json(hc.kernel, hc.ctx, doc, bucket, periods).await
+                };
+                gated(hc.ctx, doc, read).await.map(Some)
             }
             "impact" => {
                 readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
                 impact_json(hc.kernel, hc.ctx, doc).await.map(Some)
             }
             "snapshot" => {
-                let v = value(hc.kernel, hc.ctx, doc).await?;
+                let v = gated(hc.ctx, doc, value(hc.kernel, hc.ctx, doc)).await?;
                 hc.kernel
                     .insert_tx(
                         &system,

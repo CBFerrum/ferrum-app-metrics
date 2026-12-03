@@ -57,8 +57,10 @@ async fn scenario() {
     sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_metrics::packages().expect("app packages"));
+    packages.extend(ferrum_studio::packages().expect("studio's packages"));
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
+    hooks.app("studio", &[], ferrum_studio::register);
     hooks.app("metrics", &[], ferrum_app_metrics::register);
     let k: Arc<Kernel> = Kernel::boot(db, Catalog::from_packages(packages).expect("catalog"), hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");

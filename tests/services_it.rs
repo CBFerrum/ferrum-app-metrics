@@ -27,9 +27,11 @@ async fn replica(database_url: String) -> (Arc<Kernel>, Vault, Vault) {
     vault::open(&db, opener, false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_metrics::packages().expect("app packages"));
+    packages.extend(ferrum_studio::packages().expect("studio's packages"));
     let mut hooks = HookRegistry::default();
     let platform = hooks.platform_vault();
     let mut metrics = None;
+    hooks.app("studio", &[], ferrum_studio::register);
     hooks.app("metrics", &[], |h| {
         ferrum_app_metrics::register(h);
         metrics = Some(h.vault());
@@ -65,7 +67,7 @@ impl Drop for Running {
 
 async fn engine_on(file: &Path, port: u16) -> Running {
     let tokens = ferrum_metrics_engine::tokens(file).expect("the engine's tokens");
-    let engine = Arc::new(Engine::new(Config { datasets: vec![], limits: Limits::default() }).unwrap());
+    let engine = Arc::new(Engine::new(Config { datasets: vec![], stores: Default::default(), limits: Limits::default() }).unwrap());
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("the engine's port");
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(ferrum_metrics_engine::serve(listener, engine, tokens, async {

@@ -2,8 +2,7 @@
 //! counted. `/api/app/metrics/value?metric=<name>`: a certified metric's value and what it means. A
 //! metric in draft is read only by its owner; a deprecated one points at what replaces it.
 //! `dataset?name=<name>&format=csv|ndjson` and `values?since=<time>` are the warehouse feed
-//! (`warehouse`). `POST import/wren` reviews a Wren semantic model against the metrics defined here
-//! and brings in what a reviewer accepts, as drafts (`wren`).
+//! (`warehouse`). Everything here only reads: a Wren model is imported through the operations of Metric Import (`wren`).
 
 use ferrum_domain::util::sys;
 use ferrum_kernel::{Error, Filter, Kernel, Result, Site, SiteRequest, SiteResponse};
@@ -24,11 +23,6 @@ impl Site for MetricsSite {
                 return crate::warehouse::dataset(k, user, name, param("format").unwrap_or("csv")).await;
             }
             ("GET", "values") => return crate::warehouse::values(k, user, param("since")).await,
-            ("POST", "import/wren") => {
-                let mut r = SiteResponse::json(200, &crate::wren::import(k, user, &req.body).await?);
-                r.headers.push(("cache-control".into(), "no-store".into()));
-                return Ok(r);
-            }
             _ => return Err(Error::NotFound(format!("metrics endpoint {} {}", req.method, req.path))),
         }
         let name =

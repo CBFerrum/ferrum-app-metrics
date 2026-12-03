@@ -83,6 +83,26 @@ The configuration lists the datasets and the limits:
   workspaces may each have a dataset of the same name. A path is absolute: one file, or a directory of files
   of that format. When it was written is the newest file's time. A dataset missing at start is reported, and
   a query of it then says it cannot be read.
+- **Datasets in object storage.** A dataset's path may be `s3://<store>/<prefix>` instead: the objects directly under a
+  prefix of one of the configuration's `stores` (or one object, a path ending in `.csv` or `.parquet`). A store is the
+  operator's, read only, and named once; datasets name it, never a bucket or an address:
+
+  ```json
+  {
+    "stores": {"lake": {"url": "s3://lake-bucket", "endpoint": "https://s3.example.internal", "region": "eu-1",
+                        "access_key_file": "/run/secrets/lake-access", "secret_key_file": "/run/secrets/lake-secret"}},
+    "datasets": [{"name": "orders_lake", "workspace": "acme", "format": "parquet", "path": "s3://lake/orders/"}]
+  }
+  ```
+
+  The keys are read from files, as the token is (mounted secrets, never in the image or this configuration), and
+  appear nowhere: not in an answer, an error or the log. With no key files the store's own credential sources are
+  used (a container's or pod's identity); `endpoint` is for a store that is not Amazon's, and plain `http` needs
+  `allow_http`. A prefix is relative to the bucket: `..`, empty parts and backslashes stop the start, naming the
+  dataset. Each query registers the store for its own bucket only, and the dataset is still read through its reader's
+  rows and hidden columns; a store's own error goes to the log and the reader is told the dataset cannot be read now.
+  When it was written is the newest object directly under the prefix. A workspace's person never names an address or a
+  key: stores stay the operator's.
 - **The server** needs the engine's address, the setting `metrics.engine_url` (for example
   `http://metrics-engine:5180`, a private address). Without it, or before the token is made, an external metric
   is refused when saved and has no value when read, saying the engine is not set up.
@@ -109,4 +129,4 @@ is for a metric of the records.
 ## Limits of this version
 
 - External metrics have no series yet.
-- Datasets are files. A warehouse is read once it exports to them; no query is pushed down to a remote database.
+- Datasets are files, on disk or in S3-compatible storage. A warehouse is read once it exports to them; no query is pushed down to a remote database. The store's keys come from files the operator mounts: rendering them from Metrics' vault, as the token is, waits for a companion that may name its files at render time.

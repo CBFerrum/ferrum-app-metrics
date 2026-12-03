@@ -1,6 +1,6 @@
 id: metrics
 name: Metrics
-version: 0.12.0
+version: 0.13.0
 publisher: cbferrum
 summary: "Metrics and datasets defined once on Studio, certified by a steward, kept under change control with their lineage, read with each person's own rights, loaded into a warehouse, and a glossary"
 description: README.md
@@ -38,11 +38,12 @@ contributes:
     - {id: metrics, package: metrics, path: "kpis/e/{entity}/{id}", list: "kpis/e/{entity}"}
   shell.create:
     - {id: metric, label: Metric, path: kpis/e/Metric/new, entity: Metric}
-    - {id: follow, label: Followed Metric, path: kpis/e/MetricSubscription/new, entity: MetricSubscription}
+    - {id: follow, label: Follow, path: kpis/e/MetricSubscription/new, entity: MetricSubscription}
   # The kind of notification Metrics sends ({app}.{id}, as src/delivery.rs sends it); each person
   # chooses how it reaches them.
   shell.notification:
     - {id: digest, label: Metrics you follow, default: [inapp]}
+    - {id: alert, label: A figure you watch crossed its limit, default: [inapp, email]}
   # What the assistant should know in Metrics's pages, and what it suggests asking there.
   shell.assistant:
     - id: metrics

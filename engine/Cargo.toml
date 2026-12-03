@@ -17,6 +17,9 @@ path = "src/main.rs"
 wren-semantic-core = "=0.5.1"
 datafusion = { version = "55.1", default-features = false, features = ["sql", "parquet", "string_expressions", "recursive_protection"] }
 async-trait = "0.1"
+# Datasets in S3-compatible object storage (the operator's stores, read-only): DataFusion's own object_store, with its S3
+# client. Engine only: the server never links it.
+object_store = { version = "0.13", default-features = false, features = ["aws"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde = { version = "1", features = ["derive"] }

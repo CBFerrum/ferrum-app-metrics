@@ -33,7 +33,7 @@ async fn run() -> Result<(), String> {
     let tokens = ferrum_metrics_engine::tokens(std::path::Path::new(&file))?;
     let addr = std::env::var("FERRUM_METRICS_ENGINE_ADDR").unwrap_or_else(|_| "127.0.0.1:5180".into());
     for d in &config.datasets {
-        if !d.path.exists() {
+        if !d.path.to_string_lossy().starts_with("s3://") && !d.path.exists() {
             eprintln!("ferrum-metrics-engine: dataset {} has nothing at {} yet; queries of it say so", d.name, d.path.display());
         }
     }

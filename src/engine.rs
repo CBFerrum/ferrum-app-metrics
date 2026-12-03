@@ -19,13 +19,61 @@ use ferrum_kernel::vault::{Carry, Scope};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, Filter, HookCtx, Kernel, Result};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 /// How long Metrics waits for the engine; the engine stops a query sooner, by its own limit.
 const ENGINE_SECS: u64 = 15;
 const MOST_MODELS: usize = 200;
 const MOST_SQL: usize = 20_000;
+
+/// Reads of the engine one workspace has under way at once while the gate holds a connection for each (a query operation
+/// runs in the gate's read-only transaction, a save or an action in its write one): one more is refused, saying so, rather
+/// than held waiting on the same pool. Reads that hold none (a digest, an alert, an endpoint) wait their turn instead.
+const HELD_AT_ONCE: usize = 4;
+
+static TURNS: LazyLock<Mutex<HashMap<Uuid, Arc<Semaphore>>>> = LazyLock::new(Default::default);
+
+tokio::task_local! {
+    /// Whether the code running holds a connection of the pool open while it waits (the gate's transaction).
+    static HELD: bool;
+    /// Whether its permit was taken before it began (an external metric's own read), so asking the engine takes none more.
+    static PERMITTED: bool;
+}
+
+/// `work`, run by code that holds a connection open meanwhile: its reads of the engine are bounded per workspace.
+pub(crate) async fn held<F: Future>(work: F) -> F::Output {
+    HELD.scope(true, work).await
+}
+
+/// `work` for a metric that is read from the engine itself, run by code that holds a connection open: the workspace's permit
+/// is taken first, before anything else is read, so a read turned away has held the gate's connection only for a moment and
+/// asked the pool for no more.
+pub(crate) async fn held_first<T>(tenant: Uuid, work: impl Future<Output = Result<T>>) -> Result<T> {
+    let _permit = turn(tenant, true).await?;
+    HELD.scope(true, PERMITTED.scope(true, work)).await
+}
+
+/// This workspace's permit to ask the engine: at once, or refused when the gate holds a connection and the workspace's
+/// share of them is in use; waiting up to the engine's own limit otherwise. None when the read took its permit first.
+async fn turn(tenant: Uuid, held: bool) -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    if !held && PERMITTED.try_with(|p| *p).unwrap_or(false) {
+        return Ok(None);
+    }
+    let turns = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(tenant).or_insert_with(|| Arc::new(Semaphore::new(HELD_AT_ONCE))).clone();
+    let busy = || Error::Unavailable("Metrics' engine is being asked for too many figures at once in this workspace: try again in a moment".into());
+    if held || HELD.try_with(|h| *h).unwrap_or(false) {
+        return turns.try_acquire_owned().map(Some).map_err(|_| busy());
+    }
+    match tokio::time::timeout(Duration::from_secs(ENGINE_SECS), turns.acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(Some(permit)),
+        _ => Err(busy()),
+    }
+}
 
 /// A metric read from external datasets: its Wren semantic model, its one query, and the datasets its
 /// models read.
@@ -213,7 +261,8 @@ pub(crate) fn address() -> Option<String> {
 }
 
 /// The engine's answer to `path` with `body`, or why there is none.
-pub(crate) async fn ask(k: &Kernel, path: &str, body: &Value) -> Result<Value> {
+pub(crate) async fn ask(k: &Kernel, tenant: Uuid, path: &str, body: &Value) -> Result<Value> {
+    let _turn = turn(tenant, false).await?;
     let base =
         address().ok_or_else(|| Error::Unavailable("Metrics' engine for external sources is not set up on this server (FERRUM_METRICS_ENGINE_URL)".into()))?;
     let address = format!("{}/{path}", base.trim_end_matches('/'));
@@ -254,7 +303,7 @@ async fn body(k: &Kernel, ctx: &Ctx, ext: &External, datasets: Vec<Value>) -> Va
 pub(crate) async fn check(k: &Kernel, ctx: &Ctx, ext: &External) -> Result<()> {
     let (datasets, _) = allowed(k, ctx, ext).await?;
     let request = body(k, ctx, ext, datasets).await;
-    let checked = ask(k, "check", &request).await.map_err(|e| Error::field("external", format!("does not run: {}", said(&e))))?;
+    let checked = ask(k, ctx.tenant, "check", &request).await.map_err(|e| Error::field("external", format!("does not run: {}", said(&e))))?;
     let columns = checked["columns"].as_array().cloned().unwrap_or_default();
     if columns.len() != 1 || columns[0]["numeric"] != json!(true) {
         return Err(Error::field("external", "its query answers with one number: one column, of a numeric type"));
@@ -272,7 +321,7 @@ pub(crate) async fn read(k: &Kernel, ctx: &Ctx, me: &str, ext: &External) -> Res
         Error::Forbidden(m) => Error::Forbidden(format!("{me} has no value for you: {m}")),
         other => Error::invalid(format!("{me} has no value: {}", said(&other))),
     };
-    let answer = ask(k, "query", &request).await.map_err(no_value)?;
+    let answer = ask(k, ctx.tenant, "query", &request).await.map_err(no_value)?;
     let rows = answer["rows"].as_array().cloned().unwrap_or_default();
     if rows.len() != 1 || rows[0].as_array().map(Vec::len) != Some(1) {
         return Err(Error::invalid(format!("{me} has no value: its query answered with other than one number")));

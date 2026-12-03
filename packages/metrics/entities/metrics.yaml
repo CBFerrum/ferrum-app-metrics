@@ -154,22 +154,58 @@
   list: {columns: [metric, value, read_by, read_at], sort: read_at desc}
 
 - name: MetricSubscription
-  label: Followed Metric
-  label_plural: Followed Metrics
+  label: Follow
+  label_plural: Follows
   kind: master
   module: metrics
   title_field: metric
   owner_fields: [subscriber]
-  description: A certified metric delivered to whoever follows it, as often as they ask, read with their own rights and kept as a value.
+  description: "A certified metric, or a Studio number card, followed by a person as a digest, delivered as often as they ask, or as an alert, told once when its value crosses a limit. Always read with their own rights and kept as a value."
   fields:
-    - {name: metric, type: link, to: Metric, required: true, in_list: true, in_filter: true}
+    - {name: metric, type: link, to: Metric, in_list: true, in_filter: true, description: "A certified metric. Name this or a number card, not both"}
+    - {name: card, type: link, to: NumberCard, label: Number Card, in_list: true, in_filter: true, description: "A number card you may open. Name this or a metric, not both"}
+    - {name: kind, type: select, options: [Digest, Alert], default: Digest, required: true, in_list: true, in_filter: true, description: "A digest is delivered as often as you ask; an alert is told once each time the value crosses its limit"}
+    - {name: condition, type: select, options: [Above, Below], visible_if: "doc.kind == 'Alert'", required_if: "doc.kind == 'Alert'", description: "Told when the value goes above or below the limit"}
+    - {name: limit_value, type: decimal, label: Limit, visible_if: "doc.kind == 'Alert'", required_if: "doc.kind == 'Alert'"}
+    - {name: check_every_minutes, type: int, default: 60, min: 15, max: 1440, label: Check Every (Minutes), visible_if: "doc.kind == 'Alert'"}
     - {name: subscriber, type: email, default_expr: "user.email", read_only: true, no_copy: true, in_list: true, in_filter: true, label: Follower}
-    - {name: frequency, type: select, options: [Daily, Weekly, Monthly], default: Weekly, required: true, in_list: true}
+    - {name: frequency, type: select, options: [Daily, Weekly, Monthly], default: Weekly, required: true, in_list: true, visible_if: "doc.kind != 'Alert'"}
     - {name: active, type: check, default: true, in_list: true, in_filter: true}
+    - {name: state, type: select, options: [Inside, Crossed], read_only: true, no_copy: true, in_list: true, description: "Where an alert's value was at its last check"}
+    - {name: last_checked_at, type: datetime, read_only: true, no_copy: true, description: "When an alert was last checked"}
     - {name: last_sent_on, type: date, read_only: true, no_copy: true, in_list: true}
     - {name: last_value, type: decimal, read_only: true, no_copy: true, in_list: true}
-    - {name: last_error, type: text, read_only: true, no_copy: true, description: "Why it was not delivered the last time"}
-  list: {columns: [metric, subscriber, frequency, last_sent_on, last_value, active], sort: created_at desc}
+    - {name: last_error, type: text, read_only: true, no_copy: true, description: "Why it was not delivered or checked the last time"}
+  list: {columns: [metric, card, kind, subscriber, state, last_value, active], sort: created_at desc}
+
+- name: MetricImport
+  label: Metric Import
+  label_plural: Metric Imports
+  kind: master
+  module: metrics
+  title_field: summary
+  owner_fields: [imported_by]
+  agent: {money: false, decides: false, sends: false}
+  description: A Wren semantic model brought in for review, never a second authority. Each cube measure is compared with the metrics defined here; the ones with an exact meaning that nothing here means already are brought in as drafts, for a steward to certify, when accepted.
+  fields:
+    - {name: mdl, type: json, required: true, label: Wren Model, description: "A Wren manifest: models and cubes"}
+    - {name: map, type: json, label: Mapped To, description: "Which record each model is: {\"orders\": {\"entity\": \"SalesInvoice\", \"fields\": {\"order_total\": \"grand_total\"}}}"}
+    - {name: summary, type: data, read_only: true, no_copy: true, in_list: true, description: "What the review came to"}
+    - {name: review, type: json, read_only: true, no_copy: true, description: "Each measure: new, same, duplicate, conflict or unsupported, and why"}
+    - {name: created_metrics, type: json, read_only: true, no_copy: true, description: "The drafts brought in"}
+    - {name: imported_by, type: email, read_only: true, no_copy: true, in_list: true, in_filter: true}
+  actions:
+    - name: accept
+      label: Bring In As Drafts
+      permission: write
+      params:
+        - {name: accept, label: Accepted Measures, type: text, required: true, description: "A list of {measure, as?} as JSON, [{\"measure\": \"sales.revenue\", \"as\": \"Revenue (Wren)\"}]: a list cannot be declared as a parameter yet"}
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {created: {type: array, items: {type: object}}}}
+        completion: "The review is made again against the metrics as they are now, and each accepted measure is a draft Metric made with the caller's own rights, all or none; the import keeps what was made"
+        agent: {money: false, destructive: false, decides: false}
+  list: {columns: [summary, imported_by], sort: created_at desc}
 
 - name: Dataset
   label: Dataset

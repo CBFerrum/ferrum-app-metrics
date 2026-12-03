@@ -4,9 +4,12 @@
 // metric without a value now says why, rather than seeming to load.
 
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Gauge } from "lucide-react";
+import { FollowDialog, MyFollows, type Kind } from "./Follow";
+import { Trend } from "./Trend";
 import { api, docPath, formatDecimal, t, isolate } from "@ferrum/client";
-import { ButtonLink, HomeSkeleton, LoadFailed, PageHead, PageStack, Queue, QueueGrid, QueueItem, StatePanel, useShellTitle, placed } from "@ferrum/kit";
+import { Button, ButtonLink, HomeSkeleton, LoadFailed, PageHead, PageStack, Queue, QueueGrid, QueueItem, StatePanel, useShellTitle, placed } from "@ferrum/kit";
 
 export interface Row {
   id: string;
@@ -67,6 +70,8 @@ export function byDomain(list: Row[]): [string, Row[]][] {
 
 export function Home() {
   useShellTitle(t("Metrics"));
+  const [asked, setAsked] = useState<{ id: string; name: string; kind: Kind } | null>(null);
+  const [trend, setTrend] = useState<{ name: string; unit?: string } | null>(null);
   const q = useQuery({ queryKey: ["metrics", "certified"], queryFn: () => rows("Metric", [["status", "eq", "Certified"]], { sort: "metric_name asc" }) });
   const sets = useQuery({ queryKey: ["metrics", "datasets"], queryFn: () => rows("Dataset", [["status", "eq", "Certified"]], { sort: "dataset_name asc" }) });
   const values = useQueries({
@@ -113,6 +118,13 @@ export function Home() {
                     to={`/e/Metric/${m.id}`}
                     title={isolate(String(m.metric_name))}
                     meta={notes.length ? <span className="flex flex-col gap-0.5 whitespace-normal">{notes}</span> : undefined}
+                    action={
+                      <span className="flex gap-1">
+                        <Button size="sm" onClick={() => setAsked({ id: m.id, name: String(m.metric_name), kind: "Digest" })}>{t("Follow")}</Button>
+                        <Button size="sm" onClick={() => setAsked({ id: m.id, name: String(m.metric_name), kind: "Alert" })}>{t("Alert me")}</Button>
+                        {m.series_by ? <Button size="sm" onClick={() => setTrend({ name: String(m.metric_name), unit: m.unit ? String(m.unit) : undefined })}>{t("Trend")}</Button> : null}
+                      </span>
+                    }
                     trailing={
                       <span className="num text-base font-semibold">{read?.isError ? "—" : read?.data ? isolate(valueText(read.data.value, m.unit)) : "…"}</span>
                     }
@@ -143,6 +155,9 @@ export function Home() {
             </div>
           )}
         </QueueGrid>
+      <MyFollows names={new Map((q.data ?? []).map((m) => [m.id, String(m.metric_name)]))} />
+      {asked && <FollowDialog metric={asked.id} name={asked.name} start={asked.kind} onClose={() => setAsked(null)} />}
+      {trend && <Trend name={trend.name} format={(v) => valueText(v, trend.unit)} onClose={() => setTrend(null)} />}
     </PageStack>
   );
 }
