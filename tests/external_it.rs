@@ -329,14 +329,25 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     // What is held open before any reader asks (not the readers').
     let before = idle(pool.clone()).await;
     let watch = tokio::spawn(async move {
-        let mut top = 0i64;
+        let (mut top, mut seen) = (0i64, String::new());
         // Once the readers turned away have let go (they hold a connection for a moment on the way), while the others wait.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         for _ in 0..20 {
-            top = top.max(idle(pool.clone()).await);
+            let n = idle(pool.clone()).await;
+            if n > top {
+                top = n;
+                seen = sqlx::query_scalar::<_, Option<String>>(
+                    "select string_agg(left(query, 70) || ' @' || coalesce(extract(milliseconds from now() - xact_start)::int::text, '?') || 'ms', ' | ') \
+                     from pg_stat_activity where datname = current_database() and state = 'idle in transaction'",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                .unwrap_or_default();
+            }
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
-        top
+        (top, seen)
     });
     let mut readers = tokio::task::JoinSet::new();
     for _ in 0..12 {
@@ -351,12 +362,12 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
             Err(e) => panic!("another refusal: {e:?}"),
         }
     }
-    let held = watch.await.unwrap();
+    let (held, seen) = watch.await.unwrap();
     let asked = most.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(read + turned_away, 12);
     assert!((1..=4).contains(&asked), "the engine was answering {asked} at once: at most the workspace's four");
     assert!(turned_away >= 1 && read >= 1, "{read} read, {turned_away} turned away");
-    assert!((before + 1..=before + 4).contains(&held), "{held} connections held open meanwhile, {before} before: the gate's, at most four");
+    assert!((before + 1..=before + 4).contains(&held), "{held} connections held open meanwhile, {before} before: the gate's, at most four ({seen})");
     // Reads that hold no connection (an endpoint's) wait their turn instead: all twelve are answered.
     let mut readers = tokio::task::JoinSet::new();
     for _ in 0..12 {
