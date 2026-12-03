@@ -875,7 +875,7 @@ async fn add_to_dashboard(hc: &mut HookCtx<'_>, metric: Uuid, name: &str, params
     let y = layout.iter().map(|it| it["y"].as_i64().unwrap_or(0) + it["h"].as_i64().unwrap_or(0)).max().unwrap_or(0);
     layout.push(if view == "number" {
         json!({"i": i, "x": 0, "y": y, "w": 3, "h": 2, "type": "capability", "label": name, "capability": capability,
-               "record": {"metric_name": name}, "view": "number", "format": "decimal"})
+               "record": {"metric_name": name}, "params": {}, "view": "number", "format": "decimal"})
     } else {
         json!({"i": i, "x": 0, "y": y, "w": 6, "h": 4, "type": "capability", "label": name, "capability": capability,
                "record": {"metric_name": name}, "params": {"bucket": "month", "periods": 12}, "view": "series"})

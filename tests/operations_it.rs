@@ -231,9 +231,12 @@ fn adding_to_a_dashboard_needs_the_right_to_change_it() {
     run(async {
         let s = shop("notmine").await;
         let maker = s.ws.user("maker@notmine.test", &["Metric Reader", "Studio User"]).await;
-        let other = s.ws.user("other@notmine.test", &["Metric Reader", "Studio User"]).await;
+        // A member whose role reads every dashboard and changes none (a Studio User's rule is its own dashboards only).
+        let rule = serde_json::from_value::<ferrum_meta::PermissionDef>(json!({"entity": "Dashboard", "read": true})).unwrap();
+        s.k().set_role_permission(&s.ws.admin, "Dashboard Viewer", &rule).await.unwrap();
+        let other = s.ws.user("other@notmine.test", &["Metric Reader", "Dashboard Viewer"]).await;
         let board = s.dashboard(&maker, "Theirs").await;
-        assert!(s.k().get(&other, "Dashboard", board, false).await.is_ok(), "shared with everyone: the other member opens it");
+        assert!(s.k().get(&other, "Dashboard", board, false).await.is_ok(), "the other member reads the dashboard");
         let e = s.add(&other, s.customers, json!({"dashboard": board.to_string()})).await.expect_err("not theirs to change");
         assert!(matches!(e.code(), "forbidden" | "not_found" | "permission_denied"), "{e:?}");
         assert!(s.layout(board).await.is_empty(), "nothing added");
