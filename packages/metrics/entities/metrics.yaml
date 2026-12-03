@@ -112,7 +112,7 @@
       params:
         - {name: by, label: By, type: data, required: true}
         - {name: top, label: Top, type: int}
-        - {name: order, label: Order, type: select, options: [desc, asc], default: desc}
+        - {name: order, label: Order, type: select, options: [desc, asc], description: "desc when empty"}
       contract:
         effect: query
         completion: "The metric's value for each of the largest (or smallest) values of one declared dimension, and the rest as one figure, read with the caller's own rights"
@@ -139,7 +139,7 @@
       permission: read
       params:
         - {name: dashboard, label: Dashboard, type: link, to: Dashboard, required: true}
-        - {name: view, label: Show As, type: select, options: [number, series], default: number}
+        - {name: view, label: Show As, type: select, options: [number, series], description: "number when empty"}
       contract:
         agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
