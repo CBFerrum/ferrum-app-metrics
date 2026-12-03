@@ -38,13 +38,13 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 
 | | |
 |---|---|
-| **Version** | 0.13.0 (package `metrics` 0.2.1) |
+| **Version** | 0.14.0 (package `metrics` 0.2.2) |
 | **Kind** | Its own interface at `/kpis/` (certified metrics by domain, certified datasets) with Ferrum's records screens for everything else, and a separate engine service for external files |
-| **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 6 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
+| **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 8 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5` (core, Studio and the calculation crate); the optional engine for external datasets |
 | **Works with** | Objectives (key results measured by a metric), Intelligence (questions about metrics), ERP and any app whose records a metric counts, warehouses and loaders |
-| **Languages** | English, Arabic and Hindi (49 interface words and 136 names in each), right-to-left |
-| **Tests** | 45 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 5 interface tests |
+| **Languages** | English, Arabic and Hindi (65 interface words and 141 names in each), right-to-left |
+| **Tests** | 78 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 15 interface tests |
 | **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
