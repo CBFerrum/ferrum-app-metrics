@@ -120,6 +120,30 @@ pub(crate) fn fingerprint_of(kind: &Kind) -> String {
     }
 }
 
+/// Most dimensions a metric declares.
+const MOST_DIMENSIONS: usize = 10;
+
+/// The dimensions a metric declares (`dimensions`): split on commas, trimmed, each once, in the order written.
+pub(crate) fn dimensions_of(doc: &Doc) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in s(doc, "dimensions").unwrap_or_default().split(',').map(str::trim).filter(|d| !d.is_empty()) {
+        if !out.iter().any(|o| o == d) {
+            out.push(d.to_string());
+        }
+    }
+    out
+}
+
+/// What certification fixes for a metric: its kind's fingerprint and, when it declares any, its dimensions. A metric
+/// without dimensions keeps exactly the fingerprint it was certified with before dimensions existed.
+pub(crate) fn certified_hash_of(doc: &Doc, kind: &Kind) -> String {
+    let dims = dimensions_of(doc);
+    if dims.is_empty() {
+        return fingerprint_of(kind);
+    }
+    hex::encode(Sha256::digest(format!("{}\ndimensions:{}", fingerprint_of(kind), dims.join(",")).as_bytes()))
+}
+
 /// What a converted metric's fingerprint names besides its query: how it converts. Certifying fixes the
 /// rule with the definition, so another rule (`/2`) puts a metric back in draft rather than changing
 /// what a certified number means.
@@ -614,6 +638,58 @@ pub(crate) async fn series_json(k: &Kernel, ctx: &Ctx, doc: &Doc, bucket: Bucket
     Ok(json!({"metric": s(doc, "metric_name"), "bucket": bucket, "as_of": as_of, "unit": s(doc, "unit"), "points": points}))
 }
 
+/// Most rows a breakdown answers, and how many when it is not asked.
+const MOST_ROWS: u64 = 50;
+const SOME_ROWS: u64 = 10;
+
+/// A metric's value for each value of one of its declared dimensions, for `ctx` with their own rights (the `breakdown`
+/// operation): the largest (or smallest) `top`, and everything else as one figure.
+pub(crate) async fn breakdown_json(k: &Kernel, ctx: &Ctx, doc: &Doc, params: &Value) -> Result<Value> {
+    let me = s(doc, "metric_name").unwrap_or_default().to_string();
+    let Kind::Query(spec, None) = kind_of(doc)? else {
+        return Err(Error::invalid(format!("{me} has no breakdown: only a metric defined by one query in one currency has one")));
+    };
+    let dims = dimensions_of(doc);
+    let by = params.get("by").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+    if !dims.contains(&by) {
+        return Err(Error::field(
+            "by",
+            if dims.is_empty() { format!("{me} has no dimensions: its steward declared none") } else { format!("{me} is broken down by: {}", dims.join(", ")) },
+        ));
+    }
+    let top = params.get("top").and_then(|p| p.as_u64().or_else(|| p.as_str()?.trim().parse().ok())).filter(|t| *t > 0).unwrap_or(SOME_ROWS).min(MOST_ROWS);
+    let asc = params.get("order").and_then(Value::as_str).map(str::trim) == Some("asc");
+    let mut g = (*spec).clone();
+    g.group_by = vec![GroupBy { field: by.clone(), bucket: None, label: None }];
+    g.sort.clear();
+    g.limit = Some(MAX_LIMIT);
+    // The caller's own rights: a field they may not read is Studio's refusal, passed on.
+    let out = ferrum_studio::run::run(k, ctx, &g).await?;
+    if out["meta"]["truncated"] == json!(true) {
+        return Err(Error::invalid(format!("{me} has too many values of {by} to break down")));
+    }
+    let measure = out["columns"].as_array().and_then(|c| c.last()).and_then(|c| c["name"].as_str()).unwrap_or_default().to_string();
+    let mut rows: Vec<(Option<String>, String, Decimal)> = out["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let key = match &r[&by] {
+                Value::Null => None,
+                Value::String(t) => Some(t.clone()),
+                v => Some(v.to_string()),
+            };
+            let label = r["_titles"][&by].as_str().map(str::to_string).or_else(|| key.clone()).unwrap_or_else(|| "(none)".into());
+            (key, label, number(&r[&measure]))
+        })
+        .collect();
+    rows.sort_by(|a, b| (if asc { a.2.cmp(&b.2) } else { b.2.cmp(&a.2) }).then_with(|| a.1.cmp(&b.1)));
+    let rest = rows.split_off(rows.len().min(usize::try_from(top).unwrap_or(usize::MAX)));
+    let others = if rest.is_empty() { Value::Null } else { json!(ferrum_domain::util::money(total(&me, rest.iter().map(|r| r.2))?)) };
+    let rows: Vec<Value> = rows.into_iter().map(|(key, label, v)| json!({"key": key, "label": label, "value": ferrum_domain::util::money(v)})).collect();
+    Ok(json!({"metric": me, "by": by, "rows": rows, "others": others, "unit": s(doc, "unit"), "as_of": Utc::now()}))
+}
+
 /// What a change to a metric reaches, as `ctx` may read it (the `impact` operation, `/impact`).
 pub(crate) async fn impact_json(k: &Kernel, ctx: &Ctx, doc: &Doc) -> Result<Value> {
     let name = s(doc, "metric_name").unwrap_or_default();
@@ -825,6 +901,11 @@ impl DocHook for MetricHook {
         if s(doc, "owner").is_none() && !hc.ctx.email.is_empty() {
             doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
         }
+        // Its dimensions as they are kept: each once, comma separated.
+        if doc.contains_key("dimensions") {
+            let dims = dimensions_of(doc);
+            doc.insert("dimensions".into(), if dims.is_empty() { Value::Null } else { json!(dims.join(", ")) });
+        }
         let Ok(kind) = kind_of(doc) else { return Ok(()) };
         let uses = match &kind {
             Kind::Query(spec, None) => lineage(spec, |f| reached(hc.ctx, &spec.entity, f)),
@@ -836,22 +917,39 @@ impl DocHook for MetricHook {
             Kind::Composed { parts, .. } => format!("Composed of: {}", parts.join(", ")),
         };
         doc.insert("uses".into(), json!(uses));
-        redraft(doc, &fingerprint_of(&kind), &[]);
+        redraft(doc, &certified_hash_of(doc, &kind), &[]);
         Ok(())
     }
 
     async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
-        match kind_of(doc)? {
+        let kind = kind_of(doc)?;
+        match &kind {
             // The query must make sense to the records and to its author's rights.
             Kind::Query(spec, conversion) => {
-                ferrum_studio::query::compile(hc.ctx, &spec).map_err(|e| Error::field("definition", format!("does not run: {e}")))?;
+                ferrum_studio::query::compile(hc.ctx, spec).map_err(|e| Error::field("definition", format!("does not run: {e}")))?;
                 if let Some(c) = conversion {
-                    check_conversion(hc, &spec, &c).await?;
+                    check_conversion(hc, spec, c).await?;
                 }
             }
-            Kind::Composed { parts, .. } => check_parts(hc.kernel, hc.ctx, s(doc, "metric_name").unwrap_or_default(), &parts).await?,
+            Kind::Composed { parts, .. } => check_parts(hc.kernel, hc.ctx, s(doc, "metric_name").unwrap_or_default(), parts).await?,
             // Planned by the engine on the saver's own view of its datasets: read-only, within a time limit.
-            Kind::External(e) => crate::engine::held_first(hc.ctx.tenant, crate::engine::check(hc.kernel, hc.ctx, &e)).await?,
+            Kind::External(e) => crate::engine::held_first(hc.ctx.tenant, crate::engine::check(hc.kernel, hc.ctx, e)).await?,
+        }
+        // What a reader may break it down by: fields its query's record reaches, grouped as Studio compiles them.
+        let dims = dimensions_of(doc);
+        if dims.is_empty() {
+            return Ok(());
+        }
+        if dims.len() > MOST_DIMENSIONS {
+            return Err(Error::field("dimensions", format!("at most {MOST_DIMENSIONS} dimensions")));
+        }
+        let Kind::Query(spec, None) = &kind else {
+            return Err(Error::field("dimensions", "only a metric defined by one query in one currency has dimensions"));
+        };
+        for d in &dims {
+            let mut g = (**spec).clone();
+            g.group_by = vec![GroupBy { field: d.clone(), bucket: None, label: None }];
+            ferrum_studio::query::compile(hc.ctx, &g).map_err(|e| Error::field("dimensions", format!("{d}: {e}")))?;
         }
         Ok(())
     }
@@ -871,7 +969,7 @@ impl DocHook for MetricHook {
                         }
                     }
                 }
-                certify(hc, "Metric", doc, fingerprint_of(&kind), json!({})).await.map(Some)
+                certify(hc, "Metric", doc, certified_hash_of(doc, &kind), json!({})).await.map(Some)
             }
             "deprecate" => deprecate(hc, "Metric", doc, params).await.map(Some),
             // Reads, through the gate as through `/value`, `/series` and `/impact`: the caller's own rights, nothing written.
@@ -893,6 +991,13 @@ impl DocHook for MetricHook {
                 let read = async {
                     readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
                     series_json(hc.kernel, hc.ctx, doc, bucket, periods).await
+                };
+                gated(hc.ctx, doc, read).await.map(Some)
+            }
+            "breakdown" => {
+                let read = async {
+                    readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
+                    breakdown_json(hc.kernel, hc.ctx, doc, params).await
                 };
                 gated(hc.ctx, doc, read).await.map(Some)
             }

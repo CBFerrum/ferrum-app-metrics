@@ -138,6 +138,7 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 - **Composed metrics have series** too, part by part.
 - **Kept values.** A reader records a metric's value as they read it (**Record Its Value**), with the definition's fingerprint then and what the metric meant (its query or formula, and how it converts), so a value kept before a change still says what it counted. A kept value was read with its reader's rights, so it is theirs alone: no author, steward or follower of the metric reads another person's. Administrators see them all.
 - **Impact.** `GET /api/app/metrics/impact?metric=<name>` lists the metrics a change would reach.
+- **By a dimension.** A metric defined by one query in one currency may declare up to 10 **Dimensions** (fields its record reaches, `territory, customer.customer_group`), certified with its definition: changing them puts it back in draft. `metrics.metric.breakdown` gives its value for each value of one of them (the top 1 to 50, 10 by default, largest or smallest first), the rest as one figure, a linked record by its title, with the reader's own rights; a field they may not read is refused, never left out.
 
 ### 🧾 Governing a metric
 
@@ -275,6 +276,7 @@ a query, read with the caller's own rights, writing nothing):
 |---|---|
 | `metrics.metric.value` | A metric's value for the caller, its unit, lineage and stale sources |
 | `metrics.metric.series` (`bucket`, `periods`) | A metric's value period by period, the current one partial |
+| `metrics.metric.breakdown` (`by`, `top`, `order`) | A metric's value for each of the largest (or smallest) values of one of its declared dimensions, and the rest as one figure, with the caller's own rights |
 | `metrics.metric.impact` | The metrics the caller may read that are composed of it |
 | `metrics.metric.add_to_dashboard` (`dashboard`, `view`) | Put a certified metric on one of the caller's dashboards as a number or a trend, saved as the caller; twice changes nothing |
 | `metrics.metric_import.accept` | Bring the accepted measures of a reviewed Wren model in as drafts, all or none |
@@ -314,6 +316,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | Currency conversion at each day's rate | ✅ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ |
 | Fiscal-year periods | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡⁴ | 🟡¹ |
 | Values over time (a series) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Group or filter by a dimension (by declared dimensions) | ✅ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
 | Drill-down from a figure to the records it counts | ✅ | 🟡¹ | ❌ | 🟡¹ | ✅ | ✅ |
 | Kept values with the definition they meant | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
 | Stale data said on the figure | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |

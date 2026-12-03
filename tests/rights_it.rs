@@ -237,3 +237,150 @@ fn the_data_policy_reaches_metrics() {
         assert_eq!(dec(&s.op(&allowed, "value", worth, json!({})).await.unwrap()["value"]), 350.into(), "and with the group allowed, it is read");
     });
 }
+
+// ───────────────────────────── a metric broken down by a declared dimension ─────────────────────────────
+
+impl Shop {
+    /// Deals posted in June by `who`: (customer, region, amount).
+    async fn june(&self, who: &Ctx, deals: &[(&str, Option<&str>, &str)]) {
+        for (customer, region, amount) in deals {
+            let deal = obj(json!({"customer": customer, "region": region, "amount": amount, "currency": self.usd.to_string(), "posted_on": "2026-06-15"}));
+            self.k().insert(who, "Deal", deal).await.unwrap();
+        }
+    }
+
+    /// The June deals' worth, broken down by `dimensions`, certified.
+    async fn june_worth(&self, dimensions: &str) -> Uuid {
+        let def = json!({"entity": "Deal", "filters": [["posted_on", ">=", "2026-06-01"]], "measures": [{"fn": "sum", "field": "amount"}]});
+        self.metric("June worth", json!({"definition": def, "dimensions": dimensions})).await
+    }
+}
+
+type Row = (Value, String, rust_decimal::Decimal);
+
+/// One row as a breakdown answers it: its key, its label, its value.
+fn row(key: Value, label: &str, value: i64) -> Row {
+    (key, label.to_string(), value.into())
+}
+
+/// `(key, label, value)` of each row of a breakdown.
+fn rows(b: &Value) -> Vec<Row> {
+    b["rows"].as_array().unwrap().iter().map(|r| (r["key"].clone(), r["label"].as_str().unwrap().to_string(), dec(&r["value"]))).collect()
+}
+
+#[test]
+fn a_metric_is_broken_down_by_a_declared_dimension() {
+    run(async {
+        let s = shop("bydim").await;
+        s.june(
+            &s.finance,
+            &[("T1", Some("North"), "100"), ("T2", Some("North"), "50"), ("T3", Some("South"), "70"), ("T4", Some("East"), "5"), ("T5", None, "10")],
+        )
+        .await;
+        let m = s.june_worth("region").await;
+        let b = s.op(&s.finance, "breakdown", m, json!({"by": "region", "top": 2})).await.unwrap();
+        assert_eq!(rows(&b), vec![row(json!("North"), "North", 150), row(json!("South"), "South", 70)], "{b}");
+        assert_eq!(dec(&b["others"]), 15.into(), "East and the deal with no region: {b}");
+        assert_eq!((b["metric"].as_str(), b["by"].as_str()), (Some("June worth"), Some("region")));
+        let low = s.op(&s.finance, "breakdown", m, json!({"by": "region", "order": "asc", "top": 1})).await.unwrap();
+        assert_eq!(rows(&low), vec![row(json!("East"), "East", 5)], "{low}");
+        // More than fifty is fifty: all four values, nothing outside them.
+        let all = s.op(&s.finance, "breakdown", m, json!({"by": "region", "top": 500})).await.unwrap();
+        assert_eq!(rows(&all).len(), 4, "{all}");
+        assert!(rows(&all).contains(&row(Value::Null, "(none)", 10)), "a deal with no region is its own row: {all}");
+        assert_eq!(all["others"], Value::Null);
+    });
+}
+
+#[test]
+fn a_breakdown_by_a_link_names_the_record() {
+    run(async {
+        let s = shop("bylink").await;
+        s.june(&s.finance, &[("T1", Some("North"), "100")]).await;
+        let m = s.june_worth("currency").await;
+        let b = s.op(&s.finance, "breakdown", m, json!({"by": "currency"})).await.unwrap();
+        assert_eq!(rows(&b), vec![row(json!(s.usd.to_string()), "USD", 100)], "its key the record's id, its label the record's title: {b}");
+    });
+}
+
+#[test]
+fn breakdown_by_an_undeclared_field_is_refused_naming_the_ones_there_are() {
+    run(async {
+        let s = shop("undeclared").await;
+        let m = s.june_worth("region").await;
+        refused(s.op(&s.finance, "breakdown", m, json!({"by": "customer"})).await, "invalid", "June worth is broken down by: region");
+        let none = s.metric("Deals", json!({"definition": {"entity": "Deal", "measures": [{"fn": "count"}]}})).await;
+        refused(s.op(&s.finance, "breakdown", none, json!({"by": "region"})).await, "invalid", "its steward declared none");
+    });
+}
+
+#[test]
+fn a_composed_or_converted_metric_has_no_breakdown() {
+    run(async {
+        let s = shop("nobreak").await;
+        s.metric("Pipeline", json!({"definition": {"entity": "Deal", "measures": [{"fn": "sum", "field": "amount"}]}})).await;
+        let twice = s.metric("Pipeline twice", json!({"formula": "[Pipeline] * 2"})).await;
+        refused(s.op(&s.finance, "breakdown", twice, json!({"by": "region"})).await, "invalid", "Pipeline twice has no breakdown");
+        let converted = s
+            .metric(
+                "Pipeline in dollars",
+                json!({"definition": {"entity": "Deal", "measures": [{"fn": "sum", "field": "amount"}]}, "convert_to": s.usd.to_string(),
+                       "currency_field": "currency", "rate_date_field": "posted_on"}),
+            )
+            .await;
+        refused(s.op(&s.finance, "breakdown", converted, json!({"by": "region"})).await, "invalid", "Pipeline in dollars has no breakdown");
+        // Nor are dimensions declared on one.
+        let e = s.k().update(&s.author, "Metric", converted, obj(json!({"dimensions": "region"})), None).await;
+        refused(e, "invalid", "only a metric defined by one query in one currency has dimensions");
+    });
+}
+
+#[test]
+fn changing_dimensions_makes_a_certified_metric_a_draft() {
+    run(async {
+        let s = shop("redraft").await;
+        let plain = s.metric("Deals", json!({"definition": {"entity": "Deal", "measures": [{"fn": "count"}]}})).await;
+        let before = s.k().get(&s.ws.admin, "Metric", plain, false).await.unwrap();
+        // Saved with nothing of its meaning changed: still certified, the same hash as before dimensions existed.
+        s.k().update(&s.author, "Metric", plain, obj(json!({"description": "Every deal"})), None).await.unwrap();
+        let after = s.k().get(&s.ws.admin, "Metric", plain, false).await.unwrap();
+        assert_eq!((after["status"].as_str(), after["certified_hash"].clone()), (Some("Certified"), before["certified_hash"].clone()));
+        let m = s.june_worth("region").await;
+        s.k().update(&s.author, "Metric", m, obj(json!({"dimensions": "region, currency"})), None).await.unwrap();
+        let d = s.k().get(&s.ws.admin, "Metric", m, false).await.unwrap();
+        assert_eq!(d["status"], "Draft", "{d:?}");
+        assert!(d.get("certified_hash").is_none_or(Value::is_null), "{d:?}");
+        // Certified again with them: kept each once, in order.
+        s.k().run_action(&s.steward, "Metric", m, "certify", Value::Null).await.unwrap();
+        s.k().update(&s.author, "Metric", m, obj(json!({"dimensions": " region ,currency, region"})), None).await.unwrap();
+        let d = s.k().get(&s.ws.admin, "Metric", m, false).await.unwrap();
+        assert_eq!((d["dimensions"].as_str(), d["status"].as_str()), (Some("region, currency"), Some("Certified")), "the same list, written again: {d:?}");
+    });
+}
+
+/// The access guard of the breakdown: each reader's rows are what their own rights count, and a dimension they may not
+/// read is refused, never answered.
+#[test]
+fn a_breakdown_counts_only_what_the_caller_reads() {
+    run(async {
+        let s = shop("ownrows").await;
+        let rule = serde_json::from_value::<ferrum_meta::PermissionDef>(
+            json!({"entity": "Deal", "read": true, "create": true, "if_owner": true, "read_groups": ["finance"], "write_groups": ["finance"]}),
+        )
+        .unwrap();
+        s.k().set_role_permission(&s.ws.admin, "Own Deals", &rule).await.unwrap();
+        let own = s.ws.user("own@ownrows.test", &["Metric Reader", "Own Deals"]).await;
+        s.june(&s.finance, &[("T1", Some("North"), "100"), ("T2", Some("South"), "70")]).await;
+        s.june(&own, &[("T9", Some("South"), "30")]).await;
+        let m = s.june_worth("region").await;
+        let theirs = s.op(&own, "breakdown", m, json!({"by": "region"})).await.unwrap();
+        assert_eq!(rows(&theirs), vec![row(json!("South"), "South", 30)], "their own deal alone: {theirs}");
+        assert_eq!(dec(&s.op(&own, "value", m, json!({})).await.unwrap()["value"]), 30.into(), "and that is their whole figure");
+        assert_eq!(rows(&s.op(&s.finance, "breakdown", m, json!({"by": "region"})).await.unwrap()).len(), 2, "finance reads every deal");
+        // A count the rep reads, by a dimension in the finance group they do not.
+        let def = json!({"entity": "Deal", "measures": [{"fn": "count"}]});
+        let count = s.metric("Deals", json!({"definition": def, "dimensions": "region, currency"})).await;
+        assert!(s.op(&s.rep, "breakdown", count, json!({"by": "region"})).await.is_ok());
+        refused(s.op(&s.rep, "breakdown", count, json!({"by": "currency"})).await, "forbidden", "Currency of Deal");
+    });
+}
