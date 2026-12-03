@@ -58,7 +58,7 @@ impl Shop {
 }
 
 async fn shop(slug: &str) -> Shop {
-    let ws = kit().await.workspace(slug, &["metrics", "parties"], json!({"timezone": "UTC"})).await;
+    let ws = kit().await.workspace(slug, &["metrics", "parties", "studio"], json!({"timezone": "UTC"})).await;
     let k = ws.k.clone();
     let rule = |p: Value| serde_json::from_value::<ferrum_meta::PermissionDef>(p).unwrap();
     k.set_role_permission(&ws.admin, "Sales Rep", &rule(json!({"entity": "Customer", "read": true, "create": true, "if_owner": true}))).await.unwrap();
@@ -165,6 +165,118 @@ fn a_query_metrics_value_says_which_records_it_counts() {
         let twice = uid(&s.k().insert(&s.author, "Metric", obj(json!({"metric_name": "Customers twice", "formula": "[Customers] * 2"}))).await.unwrap());
         let v = s.op(&s.author, "value", twice, Value::Null).await.unwrap();
         assert_eq!(v["drill_down"], Value::Null, "a composed metric counts no one list: {v}");
+    });
+}
+
+impl Shop {
+    /// A dashboard of `who`'s own, open to everyone in the workspace.
+    async fn dashboard(&self, who: &Ctx, label: &str) -> Uuid {
+        uid(&self.k().insert(who, "Dashboard", obj(json!({"label": label, "sharing": "everyone"}))).await.unwrap())
+    }
+
+    async fn layout(&self, id: Uuid) -> Vec<Value> {
+        let d = self.k().get(&self.ws.admin, "Dashboard", id, false).await.unwrap();
+        match d.get("layout") {
+            Some(Value::Array(items)) => items.clone(),
+            Some(Value::String(t)) if !t.is_empty() => serde_json::from_str(t).unwrap(),
+            _ => vec![],
+        }
+    }
+
+    async fn add(&self, who: &Ctx, metric: Uuid, params: Value) -> Result<Value, Error> {
+        self.k().run_action(who, "Metric", metric, "add_to_dashboard", params).await
+    }
+}
+
+/// A person adds a certified metric to their own dashboard once per view; each viewer of the tile reads it as themselves.
+#[test]
+fn a_metric_is_added_to_the_callers_own_dashboard_once() {
+    run(async {
+        let s = shop("board").await;
+        let maker = s.ws.user("maker@board.test", &["Metric Reader", "Sales Rep", "Studio User"]).await;
+        s.k().insert(&maker, "Customer", obj(json!({"customer_name": "Hooli"}))).await.unwrap();
+        let board = s.dashboard(&maker, "Mine").await;
+        let r = s.add(&maker, s.customers, json!({"dashboard": board.to_string()})).await.unwrap();
+        assert_eq!((r["added"].as_bool(), r["dashboard"].as_str()), (Some(true), Some(board.to_string().as_str())), "{r}");
+        let items = s.layout(board).await;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(
+            (items[0]["type"].as_str(), items[0]["capability"].as_str(), items[0]["record"]["metric_name"].as_str(), items[0]["y"].as_i64()),
+            (Some("capability"), Some("metrics.metric.value"), Some("Customers"), Some(0))
+        );
+        assert_eq!(items[0]["i"], r["item"]);
+        let again = s.add(&maker, s.customers, json!({"dashboard": board.to_string()})).await.unwrap();
+        assert_eq!((again["added"].as_bool(), again["item"].clone()), (Some(false), r["item"].clone()), "already there: {again}");
+        assert_eq!(s.layout(board).await.len(), 1, "still one item");
+        let series = s.add(&maker, s.customers, json!({"dashboard": board.to_string(), "view": "series"})).await.unwrap();
+        assert_eq!(series["added"], true);
+        let items = s.layout(board).await;
+        let second = items.iter().find(|it| it["i"] == series["item"]).expect("the series item");
+        assert_eq!(
+            (items.len(), second["y"].as_i64(), second["w"].as_i64(), second["capability"].as_str()),
+            (2, Some(2), Some(6), Some("metrics.metric.series"))
+        );
+        // The tile shows the maker's own figure: what `metrics.metric.value` gives them.
+        let read = ferrum_studio::builder::dashboard_read(s.k(), &maker, board, &serde_json::Map::new(), false).await.unwrap();
+        let tile = read["items"].as_array().unwrap().iter().find(|it| it["i"] == r["item"]).expect("the tile is read");
+        let own = s.op(&maker, "value", s.customers, Value::Null).await.unwrap();
+        assert_eq!(tile["widget"]["value"], own["value"], "{tile}");
+        assert_eq!(dec(&own["value"]), 1.into(), "the one customer the maker made");
+    });
+}
+
+/// The access guard: the save is the caller's own, so a member who reads the dashboard but may not change it is refused.
+#[test]
+fn adding_to_a_dashboard_needs_the_right_to_change_it() {
+    run(async {
+        let s = shop("notmine").await;
+        let maker = s.ws.user("maker@notmine.test", &["Metric Reader", "Studio User"]).await;
+        let other = s.ws.user("other@notmine.test", &["Metric Reader", "Studio User"]).await;
+        let board = s.dashboard(&maker, "Theirs").await;
+        assert!(s.k().get(&other, "Dashboard", board, false).await.is_ok(), "shared with everyone: the other member opens it");
+        let e = s.add(&other, s.customers, json!({"dashboard": board.to_string()})).await.expect_err("not theirs to change");
+        assert!(matches!(e.code(), "forbidden" | "not_found" | "permission_denied"), "{e:?}");
+        assert!(s.layout(board).await.is_empty(), "nothing added");
+    });
+}
+
+#[test]
+fn a_shipped_dashboard_is_not_added_to() {
+    run(async {
+        let s = shop("shipped").await;
+        let maker = s.ws.user("maker@shipped.test", &["Metric Reader", "Studio Manager"]).await;
+        let board = s.dashboard(&s.ws.admin, "Shipped").await;
+        // Made standard as an install makes it: by the system, never through the screens.
+        let mut tx = s.k().db.tenant_tx(s.ws.tenant).await.unwrap();
+        sqlx::query("update e_dashboard set is_standard = true where tenant_id = $1 and id = $2")
+            .bind(s.ws.tenant)
+            .bind(board)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        refused(s.add(&maker, s.customers, json!({"dashboard": board.to_string()})).await, "invalid", "copy it");
+        assert!(s.layout(board).await.is_empty());
+    });
+}
+
+#[test]
+fn a_draft_metric_is_not_added() {
+    run(async {
+        let s = shop("draftboard").await;
+        let owner = s.ws.user("owner@draftboard.test", &["Metric Author", "Sales Rep", "Studio User"]).await;
+        let maker = s.ws.user("maker@draftboard.test", &["Metric Author", "Sales Rep", "Studio User"]).await;
+        let board = s.dashboard(&maker, "Mine").await;
+        let def = json!({"entity": "Customer", "measures": [{"fn": "count"}]});
+        let draft = uid(&s.k().insert(&owner, "Metric", obj(json!({"metric_name": "Drafted", "definition": def}))).await.unwrap());
+        // Exactly what `value` says to them.
+        let said = s.op(&maker, "value", draft, Value::Null).await.expect_err("a draft is its owner's");
+        let e = s.add(&maker, draft, json!({"dashboard": board.to_string()})).await.expect_err("a draft is not added");
+        assert_eq!((e.code(), e.to_string()), (said.code(), said.to_string()));
+        // Its owner reads it, and still cannot place it: only a certified metric goes on a dashboard.
+        let mine = s.dashboard(&owner, "Owner's").await;
+        refused(s.add(&owner, draft, json!({"dashboard": mine.to_string()})).await, "invalid", "not certified");
+        assert!(s.layout(board).await.is_empty() && s.layout(mine).await.is_empty());
     });
 }
 

@@ -171,6 +171,7 @@ A **Metric Import** is a person's record of a Wren semantic model (MDL) and its 
 ### 🖥️ The certified metrics page
 
 - **By domain**, domains in name order, "Other" last, each metric with its value for the viewer (money in the locale when the unit is a currency code, else a grouped number then the unit) and its lineage.
+- **Add to a dashboard** on each certified metric: one of the person's own Studio dashboards, as a number or a trend, saved as them (a dashboard they may not change, or one an app ships, refuses); a second time changes nothing.
 - **See the records** beside Follow and Trend on a metric defined by one query: the list of what it counts, read with the viewer's own rights, each row opening its record.
 - **Says when it is stale**, naming the sources, and says why a metric has no value now, instead of seeming to load.
 - **Certified datasets** with their warehouse addresses and download buttons.
@@ -275,6 +276,7 @@ a query, read with the caller's own rights, writing nothing):
 | `metrics.metric.value` | A metric's value for the caller, its unit, lineage and stale sources |
 | `metrics.metric.series` (`bucket`, `periods`) | A metric's value period by period, the current one partial |
 | `metrics.metric.impact` | The metrics the caller may read that are composed of it |
+| `metrics.metric.add_to_dashboard` (`dashboard`, `view`) | Put a certified metric on one of the caller's dashboards as a number or a trend, saved as the caller; twice changes nothing |
 | `metrics.metric_import.accept` | Bring the accepted measures of a reviewed Wren model in as drafts, all or none |
 
 Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery of followed metrics and the check of alerts.
@@ -291,6 +293,7 @@ Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery
 | **Data lakes** | CSV or Parquet files, on disk or in S3-compatible object storage the operator lists, read by Metrics' engine | The engine service and its token |
 | **Warehouses and loaders** | Load datasets and values over HTTPS as CSV or JSON lines | An API key |
 | **Studio** | A number card can be followed as a digest or an alert, read as the follower | Part of the platform |
+| **Studio dashboards** | A metric on any dashboard, a package's or a person's, as a capability tile (`metrics.metric.value` as a number, `metrics.metric.series` as a trend) read by each viewer with their own rights and left out for one who may not read it; **Add to a dashboard** on a certified metric places it on one of the person's own dashboards | Part of the platform |
 | **Notifications** | Followed-metric digests and alerts by the person's chosen channel | None |
 
 ## 📊 How it compares
@@ -318,6 +321,8 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | Load certified datasets into a warehouse | ✅ | ❌ | ❌ | ❌ | 🟡¹ | 🟡¹ |
 | Followed metrics delivered on a schedule | ✅ | 🟡¹ | 🟡¹ | ✅ | ✅ | ✅ |
 | Dashboards with charts | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Add a metric to a dashboard | ✅⁹ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A metric on any dashboard, read by each viewer's rights | ✅⁹ | 🟡¹ | ❌ | 🟡¹ | ✅ | 🟡² |
 | Targets, goals and status | ❌ | ✅ | ✅ | ✅ | ✅ | 🟡¹ |
 | Alerts when a value crosses a limit | ✅ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
 | Many ready-made data connectors | ❌⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -330,7 +335,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | One data set with ERP, projects and HR records | ✅ | ➖ | ➖ | ➖ | ➖ | ➖ |
 | No per-user or per-metric price | ✅ | ❌ | ❌ | ❌ | ❌ | 🟡⁸ |
 
-<sub>¹ Present in some form or not confirmed; check the product. ² Certification or verification exists, but we could not confirm who may do it, or on which edition. ³ Glossaries belong to a separate catalogue product. ⁴ Possible by building it in the model or formulas; not a built-in rule. ⁵ Ferrum's records, and files through Metrics' engine. ⁶ Through the Intelligence app, over certified metrics only. ⁷ Power BI Report Server runs on your own servers with fewer features than the service. ⁸ The open-source edition is free to self-host; paid editions are priced per user.</sub>
+<sub>¹ Present in some form or not confirmed; check the product. ² Certification or verification exists, but we could not confirm who may do it, or on which edition. ³ Glossaries belong to a separate catalogue product. ⁴ Possible by building it in the model or formulas; not a built-in rule. ⁵ Ferrum's records, and files through Metrics' engine. ⁶ Through the Intelligence app, over certified metrics only. ⁷ Power BI Report Server runs on your own servers with fewer features than the service. ⁸ The open-source edition is free to self-host; paid editions are priced per user. ⁹ On Ferrum Studio's dashboards, as a tile.</sub>
 
 ### 🏆 Where Metrics stands out
 

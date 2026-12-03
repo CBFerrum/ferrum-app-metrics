@@ -9,6 +9,7 @@ import { Gauge } from "lucide-react";
 import { FollowDialog, MyFollows, type Kind } from "./Follow";
 import { Trend } from "./Trend";
 import { DrillButton, DrillDialog, type DrillDown } from "./Drill";
+import { AddToDashboard } from "./AddToDashboard";
 import { api, docPath, formatDecimal, t, isolate } from "@ferrum/client";
 import { Button, ButtonLink, HomeSkeleton, LoadFailed, PageHead, PageStack, Queue, QueueGrid, QueueItem, StatePanel, useShellTitle, placed } from "@ferrum/kit";
 
@@ -75,6 +76,7 @@ export function Home() {
   const [asked, setAsked] = useState<{ id: string; name: string; kind: Kind } | null>(null);
   const [trend, setTrend] = useState<{ name: string; unit?: string } | null>(null);
   const [drill, setDrill] = useState<{ name: string; drill: DrillDown } | null>(null);
+  const [adding, setAdding] = useState<{ id: string; name: string } | null>(null);
   const q = useQuery({ queryKey: ["metrics", "certified"], queryFn: () => rows("Metric", [["status", "eq", "Certified"]], { sort: "metric_name asc" }) });
   const sets = useQuery({ queryKey: ["metrics", "datasets"], queryFn: () => rows("Dataset", [["status", "eq", "Certified"]], { sort: "dataset_name asc" }) });
   const values = useQueries({
@@ -125,6 +127,7 @@ export function Home() {
                       <span className="flex gap-1">
                         <Button size="sm" onClick={() => setAsked({ id: m.id, name: String(m.metric_name), kind: "Digest" })}>{t("Follow")}</Button>
                         <Button size="sm" onClick={() => setAsked({ id: m.id, name: String(m.metric_name), kind: "Alert" })}>{t("Alert me")}</Button>
+                        {m.status === "Certified" ? <Button size="sm" onClick={() => setAdding({ id: m.id, name: String(m.metric_name) })}>{t("Add to a dashboard")}</Button> : null}
                         {m.series_by ? <Button size="sm" onClick={() => setTrend({ name: String(m.metric_name), unit: m.unit ? String(m.unit) : undefined })}>{t("Trend")}</Button> : null}
                         <DrillButton drill={read?.data?.drill_down} onOpen={() => read?.data?.drill_down && setDrill({ name: String(m.metric_name), drill: read.data.drill_down })} />
                       </span>
@@ -161,6 +164,7 @@ export function Home() {
         </QueueGrid>
       <MyFollows names={new Map((q.data ?? []).map((m) => [m.id, String(m.metric_name)]))} />
       {asked && <FollowDialog metric={asked.id} name={asked.name} start={asked.kind} onClose={() => setAsked(null)} />}
+      {adding && <AddToDashboard metric={adding.id} name={adding.name} onClose={() => setAdding(null)} />}
       {drill && <DrillDialog name={drill.name} drill={drill.drill} onClose={() => setDrill(null)} />}
       {trend && <Trend name={trend.name} format={(v) => valueText(v, trend.unit)} onClose={() => setTrend(null)} />}
     </PageStack>

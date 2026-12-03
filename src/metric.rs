@@ -762,6 +762,53 @@ async fn gated<T>(ctx: &Ctx, doc: &Doc, read: impl Future<Output = Result<T>>) -
     }
 }
 
+/// Most items a dashboard holds (Studio's own bound).
+const MOST_ITEMS: usize = 100;
+
+/// A tile of the metric `name` on one of the caller's dashboards, saved AS THE CALLER through the kernel's record pipeline:
+/// the kernel checks their right to change it and Studio's own save checks run. Each viewer of the tile reads the metric
+/// with their own rights; adding the same metric and view twice changes nothing.
+async fn add_to_dashboard(hc: &mut HookCtx<'_>, metric: Uuid, name: &str, params: &Value) -> Result<Value> {
+    let id: Uuid =
+        params.get("dashboard").and_then(Value::as_str).and_then(|v| v.trim().parse().ok()).ok_or_else(|| Error::field("dashboard", "choose a dashboard"))?;
+    // As the caller, locked for the save: one they cannot see is the kernel's NotFound.
+    let dash = hc.kernel.get_tx(hc.ctx, hc.tx, "Dashboard", id, true).await?;
+    if dash.get("is_standard") == Some(&json!(true)) {
+        return Err(Error::invalid("a dashboard an app ships is not changed: copy it, then add to the copy"));
+    }
+    let view = match params.get("view").and_then(Value::as_str).map(str::trim) {
+        None | Some("" | "number") => "number",
+        Some("series") => "series",
+        Some(_) => return Err(Error::field("view", "is number or series")),
+    };
+    let capability = if view == "number" { "metrics.metric.value" } else { "metrics.metric.series" };
+    let mut layout: Vec<Value> = match dash.get("layout") {
+        Some(Value::Array(items)) => items.clone(),
+        Some(Value::String(t)) if !t.trim().is_empty() => serde_json::from_str(t).map_err(|_| Error::field("layout", "is not a list of items"))?,
+        _ => vec![],
+    };
+    if let Some(there) = layout.iter().find(|it| it["type"] == "capability" && it["capability"] == capability && it["record"]["metric_name"] == name) {
+        return Ok(json!({"added": false, "dashboard": id, "item": there["i"]}));
+    }
+    if layout.len() >= MOST_ITEMS {
+        return Err(Error::invalid(format!("this dashboard is full: {MOST_ITEMS} items")));
+    }
+    // The id's random end: its start is a time, the same for metrics made within the same minute.
+    let hex = metric.simple().to_string();
+    let i = format!("metric-{}-{view}", &hex[hex.len() - 8..]);
+    let y = layout.iter().map(|it| it["y"].as_i64().unwrap_or(0) + it["h"].as_i64().unwrap_or(0)).max().unwrap_or(0);
+    layout.push(if view == "number" {
+        json!({"i": i, "x": 0, "y": y, "w": 3, "h": 2, "type": "capability", "label": name, "capability": capability,
+               "record": {"metric_name": name}, "view": "number", "format": "decimal"})
+    } else {
+        json!({"i": i, "x": 0, "y": y, "w": 6, "h": 4, "type": "capability", "label": name, "capability": capability,
+               "record": {"metric_name": name}, "params": {"bucket": "month", "periods": 12}, "view": "series"})
+    });
+    let version = dash.get("version").and_then(Value::as_i64);
+    hc.kernel.update_tx(hc.ctx, hc.tx, "Dashboard", id, obj(json!({"layout": layout})), version).await?;
+    Ok(json!({"added": true, "dashboard": id, "item": i}))
+}
+
 pub struct MetricHook;
 
 #[async_trait]
@@ -865,6 +912,14 @@ impl DocHook for MetricHook {
                     )
                     .await?;
                 Ok(Some(json!({"value": ferrum_domain::util::money(v)})))
+            }
+            "add_to_dashboard" => {
+                readable_state(hc.kernel, hc.ctx, "Metric", doc).await?;
+                let name = s(doc, "metric_name").unwrap_or_default().to_string();
+                if s(doc, "status") != Some("Certified") {
+                    return Err(Error::invalid(format!("{name} is not certified: only a certified metric goes on a dashboard")));
+                }
+                add_to_dashboard(hc, metric, &name, params).await.map(Some)
             }
             _ => Ok(None),
         }
