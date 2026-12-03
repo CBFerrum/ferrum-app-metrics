@@ -82,6 +82,7 @@
             lineage: {type: [string, "null"]}
             as_of: {type: string}
             stale: {type: array}
+            drill_down: {type: [object, "null"]}
         completion: "The metric's value as the caller may count it, with their own rights to the records, and which of the external datasets it was read from are older than they allow; nothing is written"
     - name: series
       label: Its Values By Period

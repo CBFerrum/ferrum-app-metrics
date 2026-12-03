@@ -133,7 +133,7 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 
 ### 📈 Series and values
 
-- **A value** for whoever asks: `GET /api/app/metrics/value?metric=<name>` gives the value, its unit, when it was worked out (`as_of`) and any stale sources.
+- **A value** for whoever asks: `GET /api/app/metrics/value?metric=<name>` gives the value, its unit, when it was worked out (`as_of`), any stale sources and, for a metric defined by one query, the records it counts (`drill_down`: its record and the list's own filters; none for a composed or external metric).
 - **A series** for 1 to 120 periods: `GET /api/app/metrics/series?metric=<name>&bucket=month&periods=12` gives its value for each period by its series date field, the current period marked partial. Buckets: `day`, `week`, `month`, `quarter`, `year`, `fiscal_quarter`, `fiscal_year`.
 - **Composed metrics have series** too, part by part.
 - **Kept values.** A reader records a metric's value as they read it (**Record Its Value**), with the definition's fingerprint then and what the metric meant (its query or formula, and how it converts), so a value kept before a change still says what it counted. A kept value was read with its reader's rights, so it is theirs alone: no author, steward or follower of the metric reads another person's. Administrators see them all.
@@ -171,6 +171,7 @@ A **Metric Import** is a person's record of a Wren semantic model (MDL) and its 
 ### 🖥️ The certified metrics page
 
 - **By domain**, domains in name order, "Other" last, each metric with its value for the viewer (money in the locale when the unit is a currency code, else a grouped number then the unit) and its lineage.
+- **See the records** beside Follow and Trend on a metric defined by one query: the list of what it counts, read with the viewer's own rights, each row opening its record.
 - **Says when it is stale**, naming the sources, and says why a metric has no value now, instead of seeming to load.
 - **Certified datasets** with their warehouse addresses and download buttons.
 - **New metric** and **New dataset** buttons; an empty state that points at metrics waiting for a steward.
@@ -310,6 +311,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | Currency conversion at each day's rate | ✅ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ |
 | Fiscal-year periods | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡⁴ | 🟡¹ |
 | Values over time (a series) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Drill-down from a figure to the records it counts | ✅ | 🟡¹ | ❌ | 🟡¹ | ✅ | ✅ |
 | Kept values with the definition they meant | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
 | Stale data said on the figure | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
 | Files in a data lake as governed sources | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | ✅ | 🟡¹ |

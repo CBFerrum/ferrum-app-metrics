@@ -596,9 +596,14 @@ fn value_at<'a>(k: &'a Kernel, ctx: &'a Ctx, doc: &'a Doc, depth: usize) -> Valu
 pub(crate) async fn value_json(k: &Kernel, ctx: &Ctx, doc: &Doc) -> Result<Value> {
     let r = read(k, ctx, doc).await?;
     let stale: Vec<Value> = r.stale.iter().map(Stale::json).collect();
+    // The records a query metric counts, as a list opens on them; a composed or external metric counts no one list.
+    let drill_down = match kind_of(doc)? {
+        Kind::Query(spec, _) => ferrum_studio::builder::drill_down(ctx, &spec, &json!({})),
+        _ => Value::Null,
+    };
     Ok(json!({"metric": s(doc, "metric_name"), "value": ferrum_domain::util::money(r.value), "unit": s(doc, "unit"),
               "certified": s(doc, "status") == Some("Certified"), "description": s(doc, "description"), "lineage": s(doc, "uses"),
-              "as_of": Utc::now(), "stale": stale}))
+              "as_of": Utc::now(), "stale": stale, "drill_down": drill_down}))
 }
 
 /// A metric's values by period for `ctx` (the `series` operation, `/series`).

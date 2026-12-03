@@ -152,6 +152,22 @@ fn impact_through_the_gate_names_only_readable_metrics() {
     });
 }
 
+/// A query metric's value names the records it counts, as a list opens on them; a composed one names none.
+#[test]
+fn a_query_metrics_value_says_which_records_it_counts() {
+    run(async {
+        let s = shop("drill").await;
+        let def = json!({"entity": "Customer", "filters": [["customer_type", "=", "Company"]], "measures": [{"fn": "count"}]});
+        let companies = uid(&s.k().insert(&s.author, "Metric", obj(json!({"metric_name": "Companies", "definition": def}))).await.unwrap());
+        s.k().run_action(&s.steward, "Metric", companies, "certify", Value::Null).await.unwrap();
+        let v = s.op(&s.rep1, "value", companies, Value::Null).await.unwrap();
+        assert_eq!(v["drill_down"], json!({"entity": "Customer", "filters": [["customer_type", "=", "Company"]]}), "{v}");
+        let twice = uid(&s.k().insert(&s.author, "Metric", obj(json!({"metric_name": "Customers twice", "formula": "[Customers] * 2"}))).await.unwrap());
+        let v = s.op(&s.author, "value", twice, Value::Null).await.unwrap();
+        assert_eq!(v["drill_down"], Value::Null, "a composed metric counts no one list: {v}");
+    });
+}
+
 /// `snapshot` is declared `permission: read` and writes (docs/registry/read-actions.md, class A): it keeps the presser's
 /// own value as theirs and touches nothing that is someone else's; with no Metrics role it is refused.
 #[test]

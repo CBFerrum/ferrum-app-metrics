@@ -235,6 +235,11 @@ async fn scenario(dir: PathBuf, listener: std::net::TcpListener) {
     assert_eq!(value(&k, &north, "Lake revenue").await.unwrap(), ("150".to_string(), vec![]));
     assert_eq!(value(&k, &south, "Lake revenue").await.unwrap().0, "35.5");
     assert_eq!(value(&k, &admin, "Lake revenue").await.unwrap().0, "185.5");
+    assert_eq!(
+        ask(&k, &north, "/value", json!({"metric": "Lake revenue"})).await.unwrap()["drill_down"],
+        Value::Null,
+        "an external metric counts no list here"
+    );
     assert_eq!(value(&k, &regionless, "Lake revenue").await.unwrap().0, "0", "no region of theirs: no rows, never every row");
     refused(value(&k, &north, "Secrets").await, "no value");
     assert_eq!(value(&k, &regionless, "Secrets").await.unwrap().0, "0", "an auditor reads the column, of the rows that are theirs");
