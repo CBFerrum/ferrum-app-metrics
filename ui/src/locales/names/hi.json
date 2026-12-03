@@ -139,5 +139,6 @@
   "Why it was not delivered or checked the last time": "पिछली बार इसे क्यों नहीं पहुँचाया या जाँचा गया",
   "Why it was not delivered the last time": "पिछली बार यह क्यों डिलीवर नहीं हुआ",
   "Wren Model": "Wren मॉडल",
+  "number when empty": "खाली होने पर संख्या",
   "{\"secret\": [\"Auditor\"]}: a column only those roles see. Administrators see every column": "{\"secret\": [\"Auditor\"]}: एक कॉलम जिसे केवल वे भूमिकाएँ देखती हैं। प्रशासक हर कॉलम देखते हैं"
 }

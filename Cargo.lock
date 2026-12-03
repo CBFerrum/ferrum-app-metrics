@@ -1943,7 +1943,7 @@ dependencies = [
 [[package]]
 name = "ferrum-apps"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "base64 0.22.1",
  "ferrum-meta",
@@ -1963,7 +1963,7 @@ dependencies = [
 [[package]]
 name = "ferrum-calc"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -1974,7 +1974,7 @@ dependencies = [
 [[package]]
 name = "ferrum-domain"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1991,7 +1991,7 @@ dependencies = [
 [[package]]
 name = "ferrum-kernel"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "ammonia",
  "argon2",
@@ -2037,7 +2037,7 @@ dependencies = [
 [[package]]
 name = "ferrum-logic"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "cel",
  "chrono",
@@ -2052,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "ferrum-meta"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "cel",
  "chrono",
@@ -2087,7 +2087,7 @@ dependencies = [
 [[package]]
 name = "ferrum-saml"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "serde",
 ]
@@ -2095,7 +2095,7 @@ dependencies = [
 [[package]]
 name = "ferrum-studio"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2118,7 +2118,7 @@ dependencies = [
 [[package]]
 name = "ferrum-testkit"
 version = "0.1.0"
-source = "git+https://github.com/CBFerrum/Ferrum?branch=main#36c23ccbc7fe081ecd7d58c67e3671eefe948786"
+source = "git+https://github.com/CBFerrum/Ferrum?branch=main#e116c2f53276d0d6cc7c74f64cec1f8fdbd0e8d8"
 dependencies = [
  "async-trait",
  "ferrum-domain",
