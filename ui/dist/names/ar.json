@@ -139,5 +139,6 @@
   "Why it was not delivered or checked the last time": "سبب عدم تسليمه أو فحصه في المرة الأخيرة",
   "Why it was not delivered the last time": "سبب عدم تسليمه في المرة الأخيرة",
   "Wren Model": "نموذج Wren",
+  "number when empty": "رقم عند تركه فارغًا",
   "{\"secret\": [\"Auditor\"]}: a column only those roles see. Administrators see every column": "{\"secret\": [\"Auditor\"]}: عمود لا تراه إلا تلك الأدوار. يرى المسؤولون كل عمود"
 }
