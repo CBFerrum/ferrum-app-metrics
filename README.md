@@ -7,13 +7,13 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.13.0-0f766e?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.14.0-0f766e?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server%20and%20engine-b7410e?style=flat-square&logo=rust)
 ![TypeScript](https://img.shields.io/badge/React-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data-336791?style=flat-square&logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-31%20Rust%20%C2%B7%205%20UI-16a34a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-92%20Rust%20%C2%B7%2015%20UI-16a34a?style=flat-square)
 
 ### Define every number the company steers by once, certify it, and let each person read it with their own rights.
 
@@ -44,7 +44,7 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5` (core, Studio and the calculation crate); the optional engine for external datasets |
 | **Works with** | Objectives (key results measured by a metric), Intelligence (questions about metrics), ERP and any app whose records a metric counts, warehouses and loaders |
 | **Languages** | English, Arabic and Hindi (65 interface words and 142 names in each), right-to-left |
-| **Tests** | 78 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 15 interface tests |
+| **Tests** | 92 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 15 interface tests |
 | **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -351,8 +351,8 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 
 ### 🚧 Where the leaders are still ahead
 
-- **Dashboards and charts.** Metrics shows certified values, not charts or boards.
-- **Targets, goals, status and alerts** when a value crosses a limit.
+- **Dashboards and charts.** A metric can be put on a Studio dashboard, but the certified metrics page itself shows values and a trend, not boards of metrics.
+- **Targets, goals and status.** Alerts when a value crosses a limit exist; targets with a status do not.
 - **Connectors.** Hundreds of ready-made sources, against Ferrum's records and files.
 - **Sharing and embedding**, TV mode and mobile apps.
 - **Natural-language and AI features** across the whole product.
@@ -364,6 +364,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 
 ### ✅ Recently shipped
 
+- [x] **0.14.0** Add a metric to one of your Studio dashboards as a number or a chart; a metric's value says which records it counts (See the records); a metric by a declared dimension; two follows saved at once can no longer make a 51st.
 - [x] **0.13.0** Follows of a metric or a Studio number card as a digest or an alert; the Wren import is a record and an operation, not a route; external reads that hold the gate's connection are bounded per workspace.
 - [x] **0.12.0** A metric's value, series and impact are operations agents and Studio's tiles call through the gate.
 - [x] **0.11.2** Every action carries a contract: effect, what it returns, what done means.
@@ -387,9 +388,10 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 - [ ] **Targets and thresholds** on a metric, with a status (on track, at risk, off track).
 - [ ] **Alerts on a target's status**, not only on a limit the follower sets.
 - [ ] **A chart on the metric page**: the series as a line or bars, with the partial period marked.
-- [ ] **Boards of metrics**: a page that lays chosen certified metrics side by side for a team or a screen.
+- [ ] **Boards of metrics on the metrics page**: a page that lays chosen certified metrics side by side. (Today a person adds a metric to a Studio dashboard.)
 
 **Sources**
+- [ ] **Object-storage datasets against a real store.** Datasets at `s3://` paths have only run against an in-memory store, and the engine image with that support is not yet published.
 - [ ] **Series for external metrics.** They have a value today, not a series.
 - [ ] **Push to a warehouse**, not only pull; datasets load whole each time, and only metric values load from where the last load stopped.
 - [ ] **Remote databases** read by the engine, not only files.
