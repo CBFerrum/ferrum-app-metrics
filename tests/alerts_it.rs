@@ -386,6 +386,42 @@ fn fifty_follows_at_most() {
     });
 }
 
+/// Two saves of the same person at once, at 49: the second waits for the first to commit, so the person holds 50.
+#[test]
+fn two_follows_at_once_at_the_limit_keep_fifty() {
+    run(async {
+        let s = shop("fiftyrace").await;
+        let def = json!({"entity": "Customer", "measures": [{"fn": "count"}]});
+        let mut other = Vec::new();
+        for name in ["Race one", "Race two"] {
+            let m = uid(&s.k().insert(&s.author, "Metric", obj(json!({"metric_name": name, "domain": "Sales", "definition": def}))).await.unwrap());
+            s.k().run_action(&s.steward, "Metric", m, "certify", Value::Null).await.unwrap();
+            other.push(m);
+        }
+        for round in 0..10 {
+            let email = format!("racer{round}@fiftyrace.test");
+            let who = s.ws.user(&email, &["Metric Reader", "Sales Rep"]).await;
+            for limit in 1..=49 {
+                s.alert(&who, json!({"metric": s.customers}), "Above", &limit.to_string()).await;
+            }
+            let (a, b) = tokio::join!(s.follow(&who, json!({"metric": other[0]})), s.follow(&who, json!({"metric": other[1]})));
+            let (ok, no): (Vec<_>, Vec<_>) = [a, b].into_iter().partition(Result::is_ok);
+            assert_eq!((ok.len(), no.len()), (1, 1), "round {round}: one saved, one refused");
+            let e = no.into_iter().next().unwrap();
+            assert!(format!("{e:?}").contains("the most there are"), "round {round}: {e:?}");
+            let mut tx = s.k().db.tenant_tx(s.ws.tenant).await.unwrap();
+            let held: i64 = sqlx::query_scalar("select count(*) from e_metric_subscription where tenant_id = $1 and lower(subscriber::text) = $2 and active")
+                .bind(s.ws.tenant)
+                .bind(&email)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(held, 50, "round {round}: fifty, never fifty-one");
+        }
+    });
+}
+
 #[test]
 fn follow_needs_metric_or_card_not_both() {
     run(async {

@@ -38,13 +38,13 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 
 | | |
 |---|---|
-| **Version** | 0.13.0 (package `metrics` 0.2.1) |
+| **Version** | 0.14.0 (package `metrics` 0.2.2) |
 | **Kind** | Its own interface at `/kpis/` (certified metrics by domain, certified datasets) with Ferrum's records screens for everything else, and a separate engine service for external files |
-| **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 6 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
+| **What it adds** | 8 entities (Metric, Dataset, Business Term, Metric Value, Follow, Metric Import, External Source and a small Term table), 3 roles, 1 module, 5 endpoints and 8 operations, 1 upkeep job (followed digests and alerts), 2 notification kinds, no reports, no print formats |
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5` (core, Studio and the calculation crate); the optional engine for external datasets |
 | **Works with** | Objectives (key results measured by a metric), Intelligence (questions about metrics), ERP and any app whose records a metric counts, warehouses and loaders |
-| **Languages** | English, Arabic and Hindi (49 interface words and 136 names in each), right-to-left |
-| **Tests** | 45 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 5 interface tests |
+| **Languages** | English, Arabic and Hindi (65 interface words and 142 names in each), right-to-left |
+| **Tests** | 78 Rust tests (against a real PostgreSQL, the engine alone, and the engine beside the kernel over HTTP), 15 interface tests |
 | **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -133,11 +133,12 @@ Metrics is the governed metrics layer of Ferrum. A metric or a dataset is define
 
 ### 📈 Series and values
 
-- **A value** for whoever asks: `GET /api/app/metrics/value?metric=<name>` gives the value, its unit, when it was worked out (`as_of`) and any stale sources.
+- **A value** for whoever asks: `GET /api/app/metrics/value?metric=<name>` gives the value, its unit, when it was worked out (`as_of`), any stale sources and, for a metric defined by one query, the records it counts (`drill_down`: its record and the list's own filters; none for a composed or external metric).
 - **A series** for 1 to 120 periods: `GET /api/app/metrics/series?metric=<name>&bucket=month&periods=12` gives its value for each period by its series date field, the current period marked partial. Buckets: `day`, `week`, `month`, `quarter`, `year`, `fiscal_quarter`, `fiscal_year`.
 - **Composed metrics have series** too, part by part.
 - **Kept values.** A reader records a metric's value as they read it (**Record Its Value**), with the definition's fingerprint then and what the metric meant (its query or formula, and how it converts), so a value kept before a change still says what it counted. A kept value was read with its reader's rights, so it is theirs alone: no author, steward or follower of the metric reads another person's. Administrators see them all.
 - **Impact.** `GET /api/app/metrics/impact?metric=<name>` lists the metrics a change would reach.
+- **By a dimension.** A metric defined by one query in one currency may declare up to 10 **Dimensions** (fields its record reaches, `territory, customer.customer_group`), certified with its definition: changing them puts it back in draft. `metrics.metric.breakdown` gives its value for each value of one of them (the top 1 to 50, 10 by default, largest or smallest first), the rest as one figure, a linked record by its title, with the reader's own rights; a field they may not read is refused, never left out.
 
 ### 🧾 Governing a metric
 
@@ -171,6 +172,8 @@ A **Metric Import** is a person's record of a Wren semantic model (MDL) and its 
 ### 🖥️ The certified metrics page
 
 - **By domain**, domains in name order, "Other" last, each metric with its value for the viewer (money in the locale when the unit is a currency code, else a grouped number then the unit) and its lineage.
+- **Add to a dashboard** on each certified metric: one of the person's own Studio dashboards, as a number or a trend, saved as them (a dashboard they may not change, or one an app ships, refuses); a second time changes nothing.
+- **See the records** beside Follow and Trend on a metric defined by one query: the list of what it counts, read with the viewer's own rights, each row opening its record.
 - **Says when it is stale**, naming the sources, and says why a metric has no value now, instead of seeming to load.
 - **Certified datasets** with their warehouse addresses and download buttons.
 - **New metric** and **New dataset** buttons; an empty state that points at metrics waiting for a steward.
@@ -273,7 +276,9 @@ a query, read with the caller's own rights, writing nothing):
 |---|---|
 | `metrics.metric.value` | A metric's value for the caller, its unit, lineage and stale sources |
 | `metrics.metric.series` (`bucket`, `periods`) | A metric's value period by period, the current one partial |
+| `metrics.metric.breakdown` (`by`, `top`, `order`) | A metric's value for each of the largest (or smallest) values of one of its declared dimensions, and the rest as one figure, with the caller's own rights |
 | `metrics.metric.impact` | The metrics the caller may read that are composed of it |
+| `metrics.metric.add_to_dashboard` (`dashboard`, `view`) | Put a certified metric on one of the caller's dashboards as a number or a trend, saved as the caller; twice changes nothing |
 | `metrics.metric_import.accept` | Bring the accepted measures of a reviewed Wren model in as drafts, all or none |
 
 Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery of followed metrics and the check of alerts.
@@ -290,6 +295,7 @@ Reports: none of its own. Print formats: none. Scheduled jobs: one, the delivery
 | **Data lakes** | CSV or Parquet files, on disk or in S3-compatible object storage the operator lists, read by Metrics' engine | The engine service and its token |
 | **Warehouses and loaders** | Load datasets and values over HTTPS as CSV or JSON lines | An API key |
 | **Studio** | A number card can be followed as a digest or an alert, read as the follower | Part of the platform |
+| **Studio dashboards** | A metric on any dashboard, a package's or a person's, as a capability tile (`metrics.metric.value` as a number, `metrics.metric.series` as a trend) read by each viewer with their own rights and left out for one who may not read it; **Add to a dashboard** on a certified metric places it on one of the person's own dashboards | Part of the platform |
 | **Notifications** | Followed-metric digests and alerts by the person's chosen channel | None |
 
 ## 📊 How it compares
@@ -310,12 +316,16 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | Currency conversion at each day's rate | ✅ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ | 🟡⁴ |
 | Fiscal-year periods | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡⁴ | 🟡¹ |
 | Values over time (a series) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Group or filter by a dimension (by declared dimensions) | ✅ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
+| Drill-down from a figure to the records it counts | ✅ | 🟡¹ | ❌ | 🟡¹ | ✅ | ✅ |
 | Kept values with the definition they meant | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
 | Stale data said on the figure | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
 | Files in a data lake as governed sources | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | ✅ | 🟡¹ |
 | Load certified datasets into a warehouse | ✅ | ❌ | ❌ | ❌ | 🟡¹ | 🟡¹ |
 | Followed metrics delivered on a schedule | ✅ | 🟡¹ | 🟡¹ | ✅ | ✅ | ✅ |
 | Dashboards with charts | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Add a metric to a dashboard | ✅⁹ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A metric on any dashboard, read by each viewer's rights | ✅⁹ | 🟡¹ | ❌ | 🟡¹ | ✅ | 🟡² |
 | Targets, goals and status | ❌ | ✅ | ✅ | ✅ | ✅ | 🟡¹ |
 | Alerts when a value crosses a limit | ✅ | ✅ | 🟡¹ | ✅ | ✅ | ✅ |
 | Many ready-made data connectors | ❌⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -328,7 +338,7 @@ Metrics is compared with Klipfolio (PowerMetrics), Geckoboard, Databox, Microsof
 | One data set with ERP, projects and HR records | ✅ | ➖ | ➖ | ➖ | ➖ | ➖ |
 | No per-user or per-metric price | ✅ | ❌ | ❌ | ❌ | ❌ | 🟡⁸ |
 
-<sub>¹ Present in some form or not confirmed; check the product. ² Certification or verification exists, but we could not confirm who may do it, or on which edition. ³ Glossaries belong to a separate catalogue product. ⁴ Possible by building it in the model or formulas; not a built-in rule. ⁵ Ferrum's records, and files through Metrics' engine. ⁶ Through the Intelligence app, over certified metrics only. ⁷ Power BI Report Server runs on your own servers with fewer features than the service. ⁸ The open-source edition is free to self-host; paid editions are priced per user.</sub>
+<sub>¹ Present in some form or not confirmed; check the product. ² Certification or verification exists, but we could not confirm who may do it, or on which edition. ³ Glossaries belong to a separate catalogue product. ⁴ Possible by building it in the model or formulas; not a built-in rule. ⁵ Ferrum's records, and files through Metrics' engine. ⁶ Through the Intelligence app, over certified metrics only. ⁷ Power BI Report Server runs on your own servers with fewer features than the service. ⁸ The open-source edition is free to self-host; paid editions are priced per user. ⁹ On Ferrum Studio's dashboards, as a tile.</sub>
 
 ### 🏆 Where Metrics stands out
 

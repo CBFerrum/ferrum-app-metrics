@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+Package `metrics` 0.2.2 (still 0.2.x: what Intelligence declares). Needs the same platform as 0.13.0 (Studio's capability tiles and its public `builder::drill_down`). Database: one new field, `Metric.dimensions`; no package SQL.
+
+- **A metric on a dashboard.** `add_to_dashboard` (`dashboard`, `view`: number or series) on a certified metric puts it on one of the caller's own Studio dashboards as a capability tile, saved as the caller: a dashboard they may not change refuses, one an app ships refuses (copy it, then add to the copy), a full one (100 items) refuses, and adding the same metric and view twice changes nothing. Each viewer of the tile reads the metric with their own rights. The certified metrics page has **Add to a dashboard** on each metric.
+- **A metric's value says which records it counts.** `metrics.metric.value` (and `/value`) answers `drill_down`: the record and the list's own filters of a metric defined by one query; none for a composed or external one. The page has **See the records**, the list read with the viewer's rights.
+- **A metric by a dimension.** A metric defined by one query in one currency declares up to 10 `dimensions`, certified with its definition (changing them makes it a draft; a metric without them keeps its hash). `metrics.metric.breakdown` (`by`, `top` 1 to 50, `order`) gives its value for each value of one of them, the rest as one figure, a linked record by its title, with the caller's own rights; an undeclared field is refused naming the declared ones, as is a composed, external or converted metric, and a dimension with more values than Studio reads at once.
+- **Fifty follows means fifty.** Two follows saved at once by one person at 49 no longer both pass the count: the second waits for the first, then is refused.
+
 ## 0.13.0
 
 Package `metrics` 0.2.1 (it now depends on `studio`, as the platform ships it in every workspace). Needs the same platform as 0.12.0. Database: package SQL `002_metrics.sql` replaces the unique index of one active follow per person and metric by one per person, subject, kind, condition and limit, and adds the index alerts are found by; new fields on follows, a new entity.

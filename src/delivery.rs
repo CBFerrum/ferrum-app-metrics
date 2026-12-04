@@ -101,7 +101,12 @@ impl DocHook for SubscriptionHook {
         if twice.is_some() {
             return Err(Error::field(if metric.is_some() { "metric" } else { "card" }, "you follow it already"));
         }
-        // A person's follows are bounded, so nobody makes the rounds endless.
+        // A person's follows are bounded, so nobody makes the rounds endless. A second save of the same person waits here
+        // until the first commits, so two at once cannot both count 49.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("metrics-follows:{}:{}", hc.ctx.tenant, me.to_lowercase()))
+            .execute(&mut **hc.tx)
+            .await?;
         let held: i64 = sqlx::query_scalar(
             "select count(*) from e_metric_subscription where tenant_id = $1 and lower(subscriber::text) = lower($2) and active and id is distinct from $3",
         )
